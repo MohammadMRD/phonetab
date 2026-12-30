@@ -1,0 +1,48 @@
+# Publishes the page with the runtime on GitHub Pages.
+# Nothing is published until the repository variable DEPLOY_PAGES is "true" and Pages is set to "GitHub Actions":
+#   gh variable set DEPLOY_PAGES --body true
+#   gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow
+# What goes online contains Tinydroid and parts of Android. Read NOTICE.md before you turn this on.
+name: Publish on Pages
+on:
+  workflow_run:
+    workflows: [Build PhoneTab]
+    types: [completed]
+    branches: [main]
+  push:
+    branches: [main]
+    paths: ["web/**", .github/workflows/pages.yml]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: pages, cancel-in-progress: true }
+
+jobs:
+  build:
+    if: vars.DEPLOY_PAGES == 'true' && (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions: { contents: read, actions: read }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 22, cache: npm, cache-dependency-path: web/package-lock.json }
+      - name: Fetch the runtime of the latest successful build
+        run: ./scripts/fetch.sh
+        env: { GH_TOKEN: "${{ github.token }}" }
+      - run: npm ci
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with: { path: web/dist }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: { pages: write, id-token: write }
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
