@@ -1,0 +1,473 @@
+import { toast } from 'sonner'
+import { appId, megabytesOfDownload } from '@/lib/format'
+import { createStore } from '@/lib/store'
+import { KEY, keyCode, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice } from './protocol'
+
+export type Phase = 'loading' | 'starting' | 'running' | 'taken' | 'stopped' | 'failed'
+
+export interface DeviceState {
+  phase: Phase
+  /** the stand-in runtime is running, not Tinydroid */
+  demo: boolean
+  progress: { got: number; of: number; what: string } | null
+  /** path of the app in front, '' for the home screen */
+  app: string
+  /** the app has drawn its first picture */
+  drawn: boolean
+  /** when the app in front was started, in the time of performance.now() */
+  since: number
+  size: [number, number]
+  /** whether the browser gave the device a disk; null until it is known */
+  persistent: boolean | null
+  bundled: { path: string; size: number }[]
+  installed: string[]
+  stats: Stats | null
+  bootMs: number | null
+  problem: string
+  recording: boolean
+  /** errors in the log that nobody has looked at yet */
+  unseen: number
+}
+
+export interface LogLine {
+  id: number
+  at: number
+  prio: number
+  text: string
+}
+
+export interface Options {
+  width: number
+  height: number
+  dpi: number
+  level: number
+  forget?: boolean
+  open?: string
+}
+
+const HISTORY = 120
+const LOG_LIMIT = 4000
+
+const blank = (): DeviceState => ({
+  phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], persistent: null,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, unseen: 0,
+})
+
+export const deviceState = createStore<DeviceState>(blank())
+/** Counts up with every change of `logs` and `history`, which are changed in place. */
+export const logTick = createStore(0)
+export const statTick = createStore(0)
+export const logs: LogLine[] = []
+export const history = { memory: [] as number[], frames: [] as number[], busy: [] as number[], insns: [] as number[] }
+
+let lineId = 0
+function log(text: string, prio = 4) {
+  logs.push({ id: ++lineId, at: Date.now(), prio, text })
+  if (logs.length > LOG_LIMIT) logs.splice(0, LOG_LIMIT / 4)
+  if (prio >= 6) deviceState.set(s => ({ ...s, unseen: s.unseen + 1 }))
+  logTick.set(n => n + 1)
+}
+export function clearLogs() {
+  logs.length = 0
+  deviceState.patch({ unseen: 0 })
+  logTick.set(n => n + 1)
+}
+
+const RUNTIME = new URL('runtime/', document.baseURI).href
+
+/** One run of the device: a canvas, the worker that draws on it, and everything that feeds it. */
+export class Device {
+  readonly canvas = document.createElement('canvas')
+  private readonly field = document.createElement('input')
+  private readonly worker = new Worker(RUNTIME + 'device.js')
+  private readonly ending = new AbortController()
+  private names: Record<string, number> = {}
+  private ready = false
+  private writing = false
+  private composing = false
+  private typed = ''
+  private tapped = { x: 0, y: 0 }
+  private lastInsns = 0
+  private audio: AudioContext | null = null
+  private gain: GainNode | null = null
+  private heard = 0
+  private volume = 1
+  private recorder: MediaRecorder | null = null
+
+  private readonly options: Options
+
+  constructor(glass: HTMLElement, options: Options) {
+    this.options = options
+    logs.length = 0
+    for (const series of Object.values(history)) series.length = 0
+    deviceState.set({ ...blank(), size: [options.width, options.height] })
+
+    const { canvas, field } = this
+    canvas.width = options.width
+    canvas.height = options.height
+    canvas.tabIndex = 0
+    canvas.setAttribute('aria-label', 'Screen of the device')
+    canvas.className = 'block size-full touch-none outline-none'
+    // Input methods work on a word in this field, which nobody sees: it lies where the caret is, and their lists open there.
+    Object.assign(field, { autocomplete: 'off', autocapitalize: 'off', spellcheck: false, tabIndex: -1 })
+    field.setAttribute('aria-label', 'Type into the app')
+    field.className = 'pointer-events-none fixed bottom-0 left-0 h-11 w-60 border-0 p-0 text-base opacity-0'
+    glass.append(canvas, field)
+
+    this.worker.onmessage = e => this.hear(e.data)
+    this.worker.onerror = e => this.fail('This browser cannot run the device.', e.message)
+    this.listen()
+    this.boot(canvas.transferControlToOffscreen()).catch(e => this.fail('The files of the system could not be loaded.', String(e)))
+  }
+
+  private async boot(screen: OffscreenCanvas) {
+    const answer = await fetch(RUNTIME + 'packs.json')
+    if (!answer.ok) throw new Error(`runtime/packs.json: ${answer.status}`)
+    const list: PackList = await answer.json()
+    const { options } = this
+    this.names = list.apps
+    deviceState.patch({
+      demo: !!list.demo,
+      bundled: Object.entries(list.apps).map(([path, pack]) => ({ path, size: list.packs[pack]?.size ?? 0 })),
+    })
+    const open = options.open && Object.keys(list.apps).find(p => appId(p) === options.open)
+    this.send(
+      {
+        t: 'init', canvas: screen, dpi: options.dpi, wasm: RUNTIME + 'tinydroid.wasm',
+        packs: list.packs.map(p => ({ url: RUNTIME + p.file, size: p.size })),
+        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, ...(open ? { open } : {}),
+      },
+      [screen],
+    )
+  }
+
+  dispose() {
+    this.stopRecording()
+    this.ending.abort()
+    this.worker.terminate()
+    void this.audio?.close()
+    this.canvas.remove()
+    this.field.remove()
+  }
+
+  private send(message: ToDevice, transfer: Transferable[] = []) {
+    this.worker.postMessage(message, transfer)
+  }
+
+  private fail(problem: string, detail = '') {
+    if (detail) log(detail, 6)
+    deviceState.patch({ phase: 'failed', problem: detail ? `${problem} ${detail}` : problem, progress: null })
+  }
+
+  // ---- what the device says ----
+
+  private hear(d: FromDevice) {
+    if (d.pcm) return this.play(d.pcm)
+    if (d.log !== undefined) return log(d.log, d.prio)
+    if (d.stats) return this.count(d.stats)
+    if (d.load !== undefined) {
+      const path = d.what ? Object.keys(this.names).find(p => this.names[p] === d.what) : undefined
+      deviceState.patch({ progress: { got: d.load, of: d.of ?? d.load, what: d.what ? (path ? appId(path) : 'the app') : 'the system' } })
+    } else if (d.starting !== undefined) {
+      this.setWriting(false)
+      deviceState.set(s => ({ ...s, phase: 'starting', app: d.starting!, drawn: false, since: performance.now(), progress: null, problem: '' }))
+    } else if (d.taken) deviceState.patch({ phase: 'taken', progress: null })
+    else if (d.booted !== undefined) {
+      if (d.booted) this.fail('The device does not start.', `code ${d.booted}`)
+      else deviceState.patch({ phase: 'running', bootMs: d.ms ?? null })
+    } else if (d.ready) {
+      this.ready = true
+      deviceState.patch({ persistent: !!d.disk, installed: d.apks ?? [] })
+    } else if (d.turned) deviceState.patch({ size: d.turned })
+    else if (d.added) {
+      log(`installing ${d.added}`)
+      deviceState.set(s => ({ ...s, installed: s.installed.includes(d.added!) ? s.installed : [...s.installed, d.added!] }))
+    } else if (d.wiped) location.reload()
+    else if (d.event) this.event(d.event)
+  }
+
+  private event(e: string) {
+    const [kind, ...rest] = e.split(' ')
+    const value = rest.join(' ')
+    log(e.slice(0, 1500), kind === 'crash' || kind === 'dead' ? 6 : 4)
+    const { field, canvas } = this
+    if (kind === 'typing') {
+      this.setWriting(value === '1')
+      if (document.activeElement === field || document.activeElement === canvas) {
+        field.blur()
+        ;(this.writing ? field : canvas).focus({ preventScroll: true })
+      }
+    } else if (kind === 'caret') this.place(value.split(' ').map(Number) as [number, number, number, number])
+    else if (kind === 'drawn') deviceState.patch({ drawn: true })
+    else if (kind === 'keyboard') {
+      if (value === '1') this.showKeyboard()
+      else if (!this.writing && document.activeElement === field) canvas.focus({ preventScroll: true })
+    } else if (kind === 'pick') document.dispatchEvent(new Event('phonetab:pick'))
+    else if (kind === 'removed') deviceState.set(s => ({ ...s, installed: s.installed.filter(p => p !== value) }))
+    else if (kind === 'url') {
+      if (/^https?:/.test(value)) toast('The app wants to open a page', { description: value.slice(0, 90), action: { label: 'Open', onClick: () => window.open(value, '_blank', 'noopener') } })
+    } else if (kind === 'crash') toast.error('The app has stopped', { description: value.split('\n')[0].slice(0, 160) })
+    else if (kind === 'full') toast.warning('The storage of the browser is full', { description: 'The latest data was not saved.' })
+    else if (kind === 'dead') {
+      deviceState.patch({ phase: 'stopped', problem: value.slice(0, 200) })
+      setTimeout(() => this.ready && !this.ending.signal.aborted && this.send({ t: 'open', what: '' }), 3500)
+    }
+  }
+
+  private count(stats: Stats) {
+    const push = (series: number[], v: number) => {
+      series.push(v)
+      if (series.length > HISTORY) series.shift()
+    }
+    push(history.memory, stats.used / 1048576)
+    push(history.frames, stats.fps)
+    push(history.busy, Math.min(100, stats.busy / 10))
+    push(history.insns, this.lastInsns && stats.insns >= this.lastInsns ? stats.insns - this.lastInsns : 0)
+    this.lastInsns = stats.insns
+    deviceState.patch({ stats })
+    statTick.set(n => n + 1)
+  }
+
+  // ---- what the visitor does ----
+
+  open(path: string) {
+    this.send({ t: 'open', what: path })
+  }
+
+  /** Installs a single APK. Says why if the file is of another kind. */
+  install(file: File | undefined): boolean {
+    if (!file) return false
+    if (!/\.apk$/i.test(file.name)) {
+      toast.error('Choose a single .apk file', { description: 'Packages such as .xapk, .apks and .apkm cannot be opened here.' })
+      return false
+    }
+    deviceState.patch({ phase: 'starting', app: '', drawn: false, since: performance.now() })
+    log(`reading ${file.name}`)
+    this.send({ t: 'add', file })
+    return true
+  }
+
+  wipe() {
+    this.send({ t: 'wipe' })
+  }
+
+  save() {
+    if (this.ready) this.send({ t: 'save' })
+  }
+
+  press(code: number, meta = 0) {
+    this.send({ t: 'key', a: 0, code, meta })
+    this.send({ t: 'key', a: 1, code, meta })
+  }
+
+  type(text: string) {
+    if (text) this.send({ t: 'text', s: text })
+  }
+
+  showKeyboard() {
+    this.field.value = this.typed = ''
+    this.field.focus({ preventScroll: true })
+  }
+
+  focus() {
+    this.canvas.focus({ preventScroll: true })
+  }
+
+  private setWriting(on: boolean) {
+    this.writing = on
+    this.composing = false
+    this.field.value = this.typed = ''
+  }
+
+  private point(e: MouseEvent) {
+    const r = this.canvas.getBoundingClientRect()
+    const [w, h] = deviceState.get().size
+    return { x: ((e.clientX - r.left) / r.width) * w, y: ((e.clientY - r.top) / r.height) * h }
+  }
+
+  private place([left, top, , bottom]: [number, number, number, number]) {
+    const [w, h] = deviceState.get().size
+    // a view that is no field for text, such as a web page: write where the finger was
+    if (bottom - top > h / 7) [left, top, bottom] = [this.tapped.x, this.tapped.y - 20, this.tapped.y + 20]
+    const r = this.canvas.getBoundingClientRect()
+    Object.assign(this.field.style, {
+      left: `${r.left + (left / w) * r.width}px`,
+      top: `${r.top + (top / h) * r.height}px`,
+      bottom: 'auto',
+      height: `${Math.max(8, ((bottom - top) / h) * r.height)}px`,
+    })
+  }
+
+  private listen() {
+    const { canvas, field } = this
+    const on = { signal: this.ending.signal }
+    let down = false
+
+    canvas.addEventListener('mousedown', e => { if (this.writing) e.preventDefault() }, on)
+    canvas.addEventListener('pointerdown', e => {
+      if (!e.isPrimary || e.button) return
+      if (this.composing) { field.blur(); field.focus({ preventScroll: true }) }
+      this.wake()
+      down = true
+      this.tapped = this.point(e)
+      canvas.setPointerCapture(e.pointerId)
+      this.send({ t: 'touch', a: 0, ...this.tapped })
+    }, on)
+    canvas.addEventListener('pointermove', e => { if (down && e.isPrimary) this.send({ t: 'touch', a: 2, ...this.point(e) }) }, on)
+    canvas.addEventListener('pointerup', e => { if (down && e.isPrimary) { down = false; this.send({ t: 'touch', a: 1, ...this.point(e) }) } }, on)
+    canvas.addEventListener('pointercancel', e => { if (down) { down = false; this.send({ t: 'touch', a: 3, ...this.point(e) }) } }, on)
+    canvas.addEventListener('contextmenu', e => { e.preventDefault(); this.press(KEY.back) }, on)
+    canvas.addEventListener('wheel', e => { e.preventDefault(); this.send({ t: 'wheel', ...this.point(e), ...wheelDrag(e) }) }, { ...on, passive: false })
+
+    // A key is down for as long as somebody holds it, and comes up as what it went down as.
+    const held = new Map<string, number>()
+    const which = (e: KeyboardEvent) => e.code || e.key
+    const rest = () => { for (const code of held.values()) this.send({ t: 'key', a: 1, code, meta: 0 }); held.clear() }
+    const keydown = (e: KeyboardEvent) => {
+      if (e.key === 'F9' && e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!e.repeat) this.gameKeys(); return }
+      if (e.metaKey || e.altKey || e.isComposing || (e.ctrlKey && e.code !== 'ControlLeft')) return
+      const code = held.get(which(e)) ?? keyCode(e, this.writing || e.target === field)
+      if (code) {
+        // an input method has taken the key
+        if (e.target === field && (e.key === 'Backspace' || e.key === 'Enter') && e.keyCode === 229) return
+        e.preventDefault()
+        held.set(which(e), code)
+        this.send({ t: 'key', a: 0, code, meta: +e.shiftKey })
+        field.value = this.typed = ''
+      } else if (e.key.length === 1 && e.target !== field) {
+        e.preventDefault()
+        this.type(e.key)
+      }
+    }
+    const keyup = (e: KeyboardEvent) => {
+      const code = held.get(which(e))
+      if (code) { e.preventDefault(); held.delete(which(e)); this.send({ t: 'key', a: 1, code, meta: +e.shiftKey }) }
+      if (e.key === 'Meta') rest() // a Mac does not say that a key comes up while Cmd is down
+    }
+    for (const el of [canvas, field] as HTMLElement[]) {
+      el.addEventListener('keydown', keydown, on)
+      el.addEventListener('keyup', keyup, on)
+      el.addEventListener('blur', rest, on)
+    }
+    canvas.addEventListener('paste', e => { e.preventDefault(); this.type(e.clipboardData?.getData('text') ?? '') }, on)
+
+    field.addEventListener('compositionstart', () => { this.composing = true; this.send({ t: 'compose', s: '' }) }, on)
+    field.addEventListener('compositionupdate', e => { if (this.composing) this.send({ t: 'compose', s: e.data }) }, on)
+    field.addEventListener('compositionend', e => {
+      if (!this.composing) return
+      this.composing = false
+      this.send({ t: e.data ? 'text' : 'compose', s: e.data })
+      field.value = this.typed = ''
+    }, on)
+    // works for every keyboard: compare with what was there
+    field.addEventListener('input', e => {
+      if (this.composing || (e as InputEvent).isComposing) return
+      const { erase, insert } = textDiff(this.typed, field.value)
+      for (let i = 0; i < erase; i++) this.press(KEY.del)
+      this.type(insert)
+      this.typed = field.value
+    }, on)
+
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.save() }, on)
+  }
+
+  /** Opens the layer in which keys are given to places on the screen, for games that are made for fingers. */
+  gameKeys() {
+    this.press(KEY.gameKeys, 0x3001)
+  }
+
+  // ---- sound ----
+
+  /** A browser lets a page make sound only after somebody has touched it. */
+  private wake() {
+    if (!this.audio) {
+      this.audio = new AudioContext({ sampleRate: 48000 })
+      this.gain = this.audio.createGain()
+      this.gain.gain.value = this.volume
+      this.gain.connect(this.audio.destination)
+      this.send({ t: 'sound' })
+    }
+    if (this.audio.state === 'suspended') void this.audio.resume()
+  }
+
+  setVolume(volume: number) {
+    this.volume = volume
+    if (this.gain) this.gain.gain.value = volume
+  }
+
+  /** 48 kHz, left and right in turn. Pieces follow each other without a gap. */
+  private play(pcm: Int16Array) {
+    const { audio, gain } = this
+    if (!audio || !gain || audio.state !== 'running') return
+    const n = pcm.length / 2
+    const buffer = audio.createBuffer(2, n, 48000)
+    const left = buffer.getChannelData(0), right = buffer.getChannelData(1), now = audio.currentTime
+    for (let i = 0; i < n; i++) { left[i] = pcm[2 * i] / 32768; right[i] = pcm[2 * i + 1] / 32768 }
+    if (this.heard < now + 0.01) this.heard = now + 0.06
+    else if (this.heard > now + 0.4) return
+    const source = audio.createBufferSource()
+    source.buffer = buffer
+    source.connect(gain)
+    source.start(this.heard)
+    this.heard += n / 48000
+  }
+
+  // ---- pictures ----
+
+  /** The canvas belongs to the worker, so its picture is copied before anything can read it. */
+  private copy(into?: HTMLCanvasElement) {
+    const copy = into ?? document.createElement('canvas')
+    if (copy.width !== this.canvas.width) copy.width = this.canvas.width
+    if (copy.height !== this.canvas.height) copy.height = this.canvas.height
+    copy.getContext('2d')!.drawImage(this.canvas, 0, 0)
+    return copy
+  }
+
+  screenshot(): Promise<Blob> {
+    return new Promise((done, failed) => this.copy().toBlob(b => (b ? done(b) : failed(new Error('The browser gave no picture.'))), 'image/png'))
+  }
+
+  startRecording() {
+    if (this.recorder) return
+    const film = this.copy()
+    const stream = film.captureStream(30)
+    if (this.audio && this.gain) {
+      const out = this.audio.createMediaStreamDestination()
+      this.gain.connect(out)
+      for (const track of out.stream.getAudioTracks()) stream.addTrack(track)
+    }
+    const type = ['video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find(t => MediaRecorder.isTypeSupported(t))
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined)
+    const parts: Blob[] = []
+    let frame = 0
+    const draw = () => { this.copy(film); frame = requestAnimationFrame(draw) }
+    recorder.ondataavailable = e => parts.push(e.data)
+    recorder.onstop = () => {
+      cancelAnimationFrame(frame)
+      for (const track of stream.getTracks()) track.stop()
+      this.recorder = null
+      deviceState.patch({ recording: false })
+      if (!this.ending.signal.aborted) download(new Blob(parts, { type: recorder.mimeType }), `phonetab-${stamp()}.${recorder.mimeType.includes('mp4') ? 'mp4' : 'webm'}`)
+    }
+    draw()
+    recorder.start(1000)
+    this.recorder = recorder
+    deviceState.patch({ recording: true })
+  }
+
+  stopRecording() {
+    if (this.recorder?.state === 'recording') this.recorder.stop()
+  }
+}
+
+export const stamp = () => new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-')
+
+export function download(blob: Blob, name: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(blob)
+  link.download = name
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000)
+}
+
+export const downloadProgress = (p: NonNullable<DeviceState['progress']>) => `${megabytesOfDownload(p.got)} of ${megabytesOfDownload(p.of)} MB`

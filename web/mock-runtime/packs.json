@@ -1,0 +1,19 @@
+{
+  "demo": true,
+  "packs": [
+    { "file": "system.pack", "size": 31457280 },
+    { "file": "extra.pack", "size": 9437184 },
+    { "file": "app-calculator.pack", "size": 3145728 },
+    { "file": "app-game2048.pack", "size": 2097152 },
+    { "file": "app-notes.pack", "size": 6291456 },
+    { "file": "app-paint.pack", "size": 8388608 },
+    { "file": "app-puzzles.pack", "size": 4194304 }
+  ],
+  "apps": {
+    "/system/app/calculator.apk": 2,
+    "/system/app/game2048.apk": 3,
+    "/system/app/notes.apk": 4,
+    "/system/app/paint.apk": 5,
+    "/system/app/puzzles.apk": 6
+  }
+}

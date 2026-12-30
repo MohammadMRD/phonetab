@@ -1,0 +1,105 @@
+// The messages of Tinydroid's device.js, as of the pinned commit. PhoneTab speaks this protocol and does not change it.
+
+export interface PackList {
+  packs: { file: string; size: number }[]
+  /** path of a bundled app in the device -> index of its pack */
+  apps: Record<string, number>
+  /** set by the stand-in runtime that development and the tests use */
+  demo?: boolean
+}
+
+export interface Stats {
+  used: number
+  linear: number
+  mapped: number
+  read: number
+  heap: number
+  classes: number
+  insns: number
+  threads: number
+  fps: number
+  /** milliseconds of the last second that the device was computing */
+  busy: number
+  disk: boolean
+  stored: number
+}
+
+export type ToDevice =
+  | {
+      t: 'init'
+      canvas: OffscreenCanvas
+      dpi: number
+      wasm: string
+      packs: { url: string; size: number }[]
+      apps: Record<string, number>
+      forget: boolean
+      level: number
+      trace: number
+      open?: string
+    }
+  | { t: 'open'; what: string }
+  | { t: 'add'; file: File }
+  | { t: 'wipe' }
+  | { t: 'save' }
+  | { t: 'sound' }
+  | { t: 'touch'; a: 0 | 1 | 2 | 3; x: number; y: number }
+  | { t: 'wheel'; x: number; y: number; dx: number; dy: number; notch: number }
+  | { t: 'key'; a: 0 | 1; code: number; meta: number }
+  | { t: 'text'; s: string }
+  | { t: 'compose'; s: string }
+
+export interface FromDevice {
+  pcm?: Int16Array
+  log?: string
+  prio?: number
+  stats?: Stats
+  load?: number
+  of?: number
+  what?: number
+  starting?: string
+  taken?: 1
+  booted?: number
+  ms?: number
+  ready?: 1
+  disk?: boolean
+  apks?: string[]
+  turned?: [number, number]
+  added?: string
+  wiped?: 1
+  event?: string
+}
+
+/** Android key codes that the workspace sends itself. */
+export const KEY = { home: 3, back: 4, recents: 187, del: 67, gameKeys: 139 } as const
+
+const NAMED: Record<string, number> = {
+  Backspace: 67, Enter: 66, Tab: 61, Escape: 4, ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22,
+  Delete: 112, Home: 122, End: 123, PageUp: 92, PageDown: 93,
+}
+const BY_PLACE: Record<string, number> = { Space: 62, ShiftLeft: 59, ShiftRight: 60, ControlLeft: 113 }
+
+/**
+ * The Android key for a key of the keyboard. While a text is being written only the named keys are keys;
+ * otherwise letters and digits are keys as well, as games want them.
+ */
+export function keyCode(e: Pick<KeyboardEvent, 'key' | 'code'>, writing: boolean): number | undefined {
+  if (NAMED[e.key] || writing) return NAMED[e.key]
+  const letter = e.key > '~' && /^Key[A-Z]$/.test(e.code) ? e.code[3] : e.key.toUpperCase()
+  if (/^[A-Z]$/.test(letter)) return letter.charCodeAt(0) - 65 + 29
+  if (/^Digit\d$/.test(e.code)) return +e.code[5] + 7
+  return BY_PLACE[e.code]
+}
+
+/** A wheel is a finger that drags. Chrome counts in pixels, Firefox in lines, so both become pixels first. */
+export function wheelDrag(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>) {
+  const k = [1, 33, 400][e.deltaMode] || 1
+  const far = (d: number) => -Math.max(-120, Math.min(120, d * k)) * 1.4
+  return { dx: far(e.deltaX), dy: far(e.deltaY), notch: +((Math.abs(e.deltaY) + Math.abs(e.deltaX)) * k >= 50) }
+}
+
+/** What a text field has to send so that the device holds `now` after it held `before`. */
+export function textDiff(before: string, now: string) {
+  let same = 0
+  while (same < now.length && same < before.length && now[same] === before[same]) same++
+  return { erase: before.length - same, insert: now.slice(same) }
+}

@@ -1,0 +1,143 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "@fontsource-variable/archivo";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-rail: var(--rail);
+  --color-rail-foreground: var(--rail-foreground);
+  --color-rail-active: var(--rail-active);
+  --color-stage: var(--stage);
+  --color-running: var(--running);
+  --color-waiting: var(--waiting);
+  --color-series-memory: var(--series-memory);
+  --color-series-frames: var(--series-frames);
+  --color-series-busy: var(--series-busy);
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/* Greys are tinted toward the navy of the mark. Blue acts, green runs, amber waits, red has stopped. */
+:root {
+  --radius: 0.375rem;
+  --background: oklch(0.985 0.003 265);
+  --foreground: oklch(0.22 0.035 268);
+  --stage: oklch(0.948 0.007 265);
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: oklch(1 0 0);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(0.5 0.255 267);
+  --primary-foreground: oklch(0.99 0.005 265);
+  --secondary: oklch(0.948 0.007 265);
+  --secondary-foreground: var(--foreground);
+  --muted: oklch(0.948 0.007 265);
+  --muted-foreground: oklch(0.46 0.03 266);
+  --accent: oklch(0.93 0.025 267);
+  --accent-foreground: oklch(0.3 0.12 267);
+  --destructive: oklch(0.53 0.21 27);
+  --border: oklch(0.885 0.011 265);
+  --input: oklch(0.82 0.015 265);
+  --ring: oklch(0.5 0.255 267);
+  --rail: oklch(0.19 0.04 268);
+  --rail-foreground: oklch(0.78 0.035 266);
+  --rail-active: oklch(0.31 0.1 267);
+  --running: oklch(0.5 0.15 153);
+  --waiting: oklch(0.55 0.13 68);
+  --series-memory: oklch(0.5 0.255 267);
+  --series-frames: oklch(0.56 0.16 153);
+  --series-busy: oklch(0.62 0.15 68);
+}
+
+.dark {
+  --background: oklch(0.205 0.034 268);
+  --foreground: oklch(0.94 0.012 265);
+  --stage: oklch(0.165 0.032 268);
+  --popover: oklch(0.24 0.036 268);
+  --primary: oklch(0.57 0.235 267);
+  --primary-foreground: oklch(0.99 0.005 265);
+  --secondary: oklch(0.27 0.036 268);
+  --muted: oklch(0.25 0.035 268);
+  --muted-foreground: oklch(0.73 0.03 266);
+  --accent: oklch(0.3 0.075 267);
+  --accent-foreground: oklch(0.92 0.04 266);
+  --destructive: oklch(0.7 0.18 24);
+  --border: oklch(0.31 0.035 268);
+  --input: oklch(0.4 0.04 268);
+  --ring: oklch(0.66 0.19 267);
+  --rail: oklch(0.14 0.03 268);
+  --rail-foreground: oklch(0.74 0.035 266);
+  --rail-active: oklch(0.3 0.1 267);
+  --running: oklch(0.8 0.19 153);
+  --waiting: oklch(0.8 0.14 78);
+  --series-memory: oklch(0.7 0.17 267);
+  --series-frames: oklch(0.8 0.19 153);
+  --series-busy: oklch(0.8 0.14 78);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--input) transparent;
+  }
+  html {
+    @apply font-sans;
+    color-scheme: light;
+  }
+  html.dark {
+    color-scheme: dark;
+  }
+  body {
+    @apply bg-background text-foreground text-[13px] leading-[1.45] antialiased;
+    font-variant-numeric: tabular-nums;
+    overscroll-behavior: none;
+  }
+  ::selection {
+    background: color-mix(in oklch, var(--primary) 28%, transparent);
+  }
+  button:not(:disabled),
+  [role='button']:not(:disabled) {
+    cursor: pointer;
+  }
+  a {
+    text-underline-offset: 3px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
