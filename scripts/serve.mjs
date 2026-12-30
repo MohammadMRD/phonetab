@@ -1,9 +1,9 @@
 // serve.mjs [port] [folder]: static server for the bundle, reachable from this computer only.
 // The page uses no SharedArrayBuffer, so it needs no COOP/COEP headers.
 import { createHash } from 'node:crypto';
-import { copyFileSync, createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { createServer } from 'node:http';
-import { extname, join } from 'node:path';
+import { basename, extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 
@@ -25,10 +25,9 @@ const hash = b => createHash('sha256').update(b).digest('hex').slice(0, 16);
 // Everything is read once at the start, so restart after a new fetch. Packs are streamed from the disk.
 export function load(dir, brand = join(ROOT, 'assets/brand')) {
   const icons = Object.keys(ICONS).filter(f => existsSync(join(brand, f)));
-  for (const f of icons) copyFileSync(join(brand, f), join(dir, f));
   const files = new Map();
-  for (const name of readdirSync(dir)) {
-    const path = join(dir, name), ext = extname(name);
+  for (const path of [...readdirSync(dir).map(f => join(dir, f)), ...icons.map(f => join(brand, f))]) {
+    const name = basename(path), ext = extname(name);
     if (name.startsWith('.') || !statSync(path).isFile()) continue;
     let body = readFileSync(path);
     const file = { type: TYPES[ext] ?? 'application/octet-stream', size: body.length, etag: `"${hash(body)}"` };

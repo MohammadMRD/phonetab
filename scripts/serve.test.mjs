@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, writeFileSync } from 'node:fs';
 import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -30,5 +30,6 @@ test('headers, compression, versioned packs, icons', async t => {
   assert.match((await ask('/')).body, /<title>PhoneTab/);
   assert.match((await ask('/')).body, /favicon\.ico/); assert.doesNotMatch((await ask('/')).body, /apple-touch/);
   assert.equal((await ask('/favicon.ico')).body, 'icon');
+  assert.ok(!readdirSync(dir).includes('favicon.ico'));
   for (const p of ['/.run', '/../serve.mjs', '/%2e%2e/serve.mjs', '/nothing']) assert.equal((await ask(p)).status, 404);
 });
