@@ -1,0 +1,6 @@
+/dist/
+/dist.*/
+*.apk
+*.pack
+*.wasm
+.DS_Store
