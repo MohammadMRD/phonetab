@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: An app does not work
+    url: https://github.com/zhinea/tinydroid/issues
+    about: Apps are run by Tinydroid. Reports about them go there.

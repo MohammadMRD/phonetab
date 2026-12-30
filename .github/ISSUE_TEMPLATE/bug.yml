@@ -1,0 +1,18 @@
+name: Something on the page is wrong
+description: Panels, keys, pictures, the log, settings, or the build
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: An app that does not start, draws wrongly or is slow is a matter for [Tinydroid](https://github.com/zhinea/tinydroid/issues). PhoneTab uses it unchanged.
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: What you did, what you expected, and what you saw instead. }
+    validations: { required: true }
+  - type: input
+    id: browser
+    attributes: { label: Browser and system, placeholder: "Chrome 140 on macOS 15" }
+    validations: { required: true }
+  - type: textarea
+    id: log
+    attributes: { label: Log, description: "Open the Log panel, save it as a file, and paste what is around the problem.", render: text }

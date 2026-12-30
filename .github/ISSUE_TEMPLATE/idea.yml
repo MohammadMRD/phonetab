@@ -1,0 +1,11 @@
+name: An idea
+description: Something the workspace should be able to do
+labels: [idea]
+body:
+  - type: textarea
+    id: need
+    attributes: { label: What are you trying to do?, description: The task comes first. A solution may follow. }
+    validations: { required: true }
+  - type: textarea
+    id: how
+    attributes: { label: How could the page help? }
