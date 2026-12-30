@@ -1,0 +1,62 @@
+# Builds Tinydroid's browser version from a pinned upstream commit, following upstream docs/building.md ("WebAssembly") and test.yml.
+name: build
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/build.yml, apps.txt]
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: "build-${{ github.ref }}", cancel-in-progress: true }
+env:
+  TINYDROID_REF: eb23f982ce6aef157e8b3925f749aabb4f24c031 # v0.11.5
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { working-directory: tinydroid } }
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with: { repository: zhinea/tinydroid, ref: "${{ env.TINYDROID_REF }}", path: tinydroid }
+      - run: A="sudo apt-get -o Acquire::Retries=5 -o Acquire::http::Timeout=20"; $A update -q && $A install -yq clang lld openjdk-17-jdk-headless e2fsprogs zip
+      - run: rustup target add wasm32-unknown-unknown
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: android
+        with:
+          path: |
+            tinydroid/image
+            ~/tinydroid-tools
+          key: android-${{ env.TINYDROID_REF }}
+      - name: Android build tools and system image
+        if: steps.android.outputs.cache-hit != 'true'
+        run: bash tools/dev/setup.sh -y
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ~/.cargo/registry
+            tinydroid/target
+          key: cargo-${{ env.TINYDROID_REF }}
+          restore-keys: cargo-
+      - run: bash tools/dev/java.sh
+      # only looks into the apps during the build; web.sh compiles the browser program itself with the release profile (opt-level 3, fat LTO)
+      - run: cargo build --profile quick -p tinydroid
+      - name: Download the bundled apps
+        run: |
+          mkdir -p "$RUNNER_TEMP/apps"
+          grep -v '^#' ../apps.txt | while read -r name package sum; do
+            for r in repo archive; do curl -fsSL --retry 3 -o "$RUNNER_TEMP/apps/$name.apk" "https://f-droid.org/$r/$package.apk" && break; done
+            echo "$sum  $RUNNER_TEMP/apps/$name.apk" | sha256sum -c
+          done
+      - name: Put the page together
+        run: |
+          apps=(); for f in "$RUNNER_TEMP"/apps/*.apk; do apps+=("$(basename "$f" .apk)=$f"); done
+          bash tools/web.sh image "${apps[@]}" | tee "$RUNNER_TEMP/web.log"
+          # NOTICE.txt has to say where the source code of every bundled app is
+          ! grep 'does not have its source code' "$RUNNER_TEMP/web.log"
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+        with:
+          name: android-web
+          path: tinydroid/web/www
+          if-no-files-found: error
+          compression-level: 1
