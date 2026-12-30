@@ -33,7 +33,7 @@ export function load(dir, brand = join(ROOT, 'assets/brand')) {
     let body = readFileSync(path);
     const file = { type: TYPES[ext] ?? 'application/octet-stream', size: body.length, etag: `"${hash(body)}"` };
     if (ext === '.pack') { files.set(name, { ...file, path }); continue; }
-    if (name === 'index.html') body = Buffer.from(body.toString().replace('</head>', () => icons.map(f => ICONS[f]).join('\n') + '\n</head>'));
+    if (name === 'index.html') body = Buffer.from(body.toString().replace(/<title>.*?<\/title>/, '<title>PhoneTab: Android apps in a browser tab</title>').replace('</head>', () => icons.map(f => ICONS[f]).join('\n') + '\n</head>'));
     files.set(name, { ...file, body });
   }
   // the packs are the bulk of the download: with their hash in the address the browser never has to ask for them again
@@ -73,5 +73,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (!existsSync(join(dir, 'packs.json'))) { console.error(`No bundle in ${dir}. Run: make fetch`); process.exit(1); }
   serve(load(dir))
     .on('error', e => { console.error(e.code === 'EADDRINUSE' ? `Port ${port} is taken. Try: make serve PORT=${port + 1}` : e.message); process.exit(1); })
-    .listen(port, 'localhost', () => console.log(`Android is at http://localhost:${port} (Ctrl+C stops it)`));
+    .listen(port, 'localhost', () => console.log(`PhoneTab is at http://localhost:${port} (Ctrl+C stops it)`));
 }

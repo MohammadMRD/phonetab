@@ -9,7 +9,7 @@ import { load, serve } from './serve.mjs';
 test('headers, compression, versioned packs, icons', async t => {
   const dir = mkdtempSync(join(tmpdir(), 'serve-')), brand = mkdtempSync(join(tmpdir(), 'brand-'));
   const put = (d, f, s) => writeFileSync(join(d, f), s);
-  put(dir, 'index.html', '<head></head>'); put(dir, 'tinydroid.wasm', 'w'.repeat(5000)); put(dir, 'system.pack', 'pack'); put(dir, '.run', '1');
+  put(dir, 'index.html', '<head><title>x</title></head>'); put(dir, 'tinydroid.wasm', 'w'.repeat(5000)); put(dir, 'system.pack', 'pack'); put(dir, '.run', '1');
   put(dir, 'packs.json', JSON.stringify({ packs: [{ file: 'system.pack', size: 4 }], apps: {} }));
   put(brand, 'favicon.ico', 'icon');
   const server = serve(load(dir, brand)); t.after(() => server.close());
@@ -27,6 +27,7 @@ test('headers, compression, versioned packs, icons', async t => {
   assert.match(file, /^system\.pack\?v=/); assert.equal(pack.body, 'pack'); assert.match(pack.h['cache-control'], /immutable/);
   assert.equal((await ask('/system.pack?v=old')).h['cache-control'], 'no-cache');
 
+  assert.match((await ask('/')).body, /<title>PhoneTab/);
   assert.match((await ask('/')).body, /favicon\.ico/); assert.doesNotMatch((await ask('/')).body, /apple-touch/);
   assert.equal((await ask('/favicon.ico')).body, 'icon');
   for (const p of ['/.run', '/../serve.mjs', '/%2e%2e/serve.mjs', '/nothing']) assert.equal((await ask(p)).status, 404);

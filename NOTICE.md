@@ -1,4 +1,4 @@
-# Notices
+# PhoneTab notices
 
 The MIT licence in [LICENSE](LICENSE) covers only the files in this repository: the workflow, the scripts and the documentation.
 What the workflow builds and `make serve` serves is the work of others, under their own terms. None of it is stored in this repository.
@@ -18,4 +18,4 @@ Keep these files together with every copy of the bundle.
 
 The build accepts the [Android SDK License Agreement](https://developer.android.com/studio/terms) on your behalf (`tools/dev/setup.sh -y`). Read it before you run the workflow.
 
-Android is a trademark of Google LLC. This project is not affiliated with or endorsed by Google or the Tinydroid authors.
+Android is a trademark of Google LLC. PhoneTab is not affiliated with or endorsed by Google or the Tinydroid authors.

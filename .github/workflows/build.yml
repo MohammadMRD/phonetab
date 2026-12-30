@@ -1,5 +1,6 @@
+# PhoneTab: Android apps in a browser tab.
 # Builds Tinydroid's browser version from a pinned upstream commit, following upstream docs/building.md ("WebAssembly") and test.yml.
-name: build
+name: Build PhoneTab
 on:
   push:
     branches: [main]
@@ -56,7 +57,7 @@ jobs:
           ! grep 'does not have its source code' "$RUNNER_TEMP/web.log"
       - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
         with:
-          name: android-web
+          name: phonetab-web
           path: tinydroid/web/www
           if-no-files-found: error
           compression-level: 1
