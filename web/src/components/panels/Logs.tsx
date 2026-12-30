@@ -64,17 +64,17 @@ export function Logs() {
         aria-label="Log of the device"
         tabIndex={0}
         onScroll={e => { const el = e.currentTarget; setFollowing(el.scrollHeight - el.scrollTop - el.clientHeight < 24) }}
-        className="min-h-0 flex-1 overflow-y-auto py-1 font-mono text-[11.5px] leading-[1.55] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="min-h-0 flex-1 overflow-y-auto py-1 font-mono text-[12px] leading-[1.5] outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
         {shown.length === 0 && (
           <p className="px-4 py-6 font-sans text-[13px] text-muted-foreground">
             {logs.length ? 'No line matches the filter.' : 'Nothing has been written yet. The device writes here while it starts and while apps run.'}
           </p>
         )}
-        {found.length > SHOWN && <p className="px-3 pb-1 font-sans text-xs text-muted-foreground">The latest {SHOWN} of {found.length} lines. Save the log to read them all.</p>}
+        {found.length > SHOWN && <p className="px-3 pb-1 font-sans text-[11px] text-muted-foreground">The latest {SHOWN} of {found.length} lines. Save the log to read them all.</p>}
         {shown.map(l => (
-          <div key={l.id} className={cn('flex gap-2 px-3', l.prio === 5 && 'bg-waiting/10 text-waiting', l.prio >= 6 && 'bg-destructive/10 text-destructive')}>
-            <span className={cn('shrink-0 text-muted-foreground', l.prio >= 5 && 'text-current opacity-80')}>{clock(l.at).slice(0, 8)}</span>
+          <div key={l.id} className={cn('flex gap-2 px-3', l.prio === 5 && 'bg-waiting/10 text-waiting-foreground', l.prio >= 6 && 'bg-destructive/10 text-destructive')}>
+            <span className={cn('shrink-0 text-muted-foreground', l.prio >= 5 && 'text-current')}>{clock(l.at).slice(0, 8)}</span>
             <span className="w-2 shrink-0 font-semibold">{LETTER[l.prio] ?? 'I'}</span>
             <span className="min-w-0 break-words whitespace-pre-wrap">{l.text}</span>
           </div>

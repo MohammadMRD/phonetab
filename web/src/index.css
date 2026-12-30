@@ -8,6 +8,8 @@
 @theme inline {
   --font-sans: 'Archivo Variable', ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-sans);
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.45;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -33,6 +35,8 @@
   --color-stage: var(--stage);
   --color-running: var(--running);
   --color-waiting: var(--waiting);
+  --color-waiting-foreground: var(--waiting-foreground);
+  --color-primary-hover: var(--primary-hover);
   --color-series-memory: var(--series-memory);
   --color-series-frames: var(--series-frames);
   --color-series-busy: var(--series-busy);
@@ -72,6 +76,8 @@
   --rail-active: oklch(0.31 0.1 267);
   --running: oklch(0.5 0.15 153);
   --waiting: oklch(0.55 0.13 68);
+  --waiting-foreground: oklch(0.4 0.1 68);
+  --primary-hover: oklch(0.44 0.24 267);
   --series-memory: oklch(0.5 0.255 267);
   --series-frames: oklch(0.56 0.16 153);
   --series-busy: oklch(0.62 0.15 68);
@@ -98,6 +104,8 @@
   --rail-active: oklch(0.3 0.1 267);
   --running: oklch(0.8 0.19 153);
   --waiting: oklch(0.8 0.14 78);
+  --waiting-foreground: oklch(0.86 0.12 80);
+  --primary-hover: oklch(0.51 0.235 267);
   --series-memory: oklch(0.7 0.17 267);
   --series-frames: oklch(0.8 0.19 153);
   --series-busy: oklch(0.8 0.14 78);

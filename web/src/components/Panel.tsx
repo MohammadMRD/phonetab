@@ -48,12 +48,13 @@ export function Panel() {
 
   if (!wide)
     return (
-      <Drawer open={!!panel} onOpenChange={open => !open && close()}>
-        <DrawerContent className="h-[78dvh]">
+      <Drawer open={!!panel} onOpenChange={open => !open && close()} modal={false}>
+        <DrawerContent className="h-[min(72dvh,calc(100dvh-7rem))] data-[vaul-drawer-direction=bottom]:bottom-14 shadow-[0_-12px_32px_-16px_rgb(11_16_32/0.45)]">
           {panel && (
             <>
-              <div className="px-4 pt-1 pb-3">
-                <DrawerTitle className="text-base font-semibold">{panel.title}</DrawerTitle>
+              <div className="flex items-center justify-between pt-1 pr-2 pb-2 pl-4">
+                <DrawerTitle className="text-[15px] font-semibold">{panel.title}</DrawerTitle>
+                <Button variant="ghost" size="icon" aria-label={`Close ${panel.title}`} onClick={close}><X /></Button>
                 <DrawerDescription className="sr-only">{panel.about}</DrawerDescription>
               </div>
               <div className="flex min-h-0 flex-1 flex-col border-t">
@@ -86,7 +87,7 @@ export function Section({ title, aside, children }: { title: string; aside?: Rea
   return (
     <section className="border-b px-4 pt-5 pb-4 last:border-b-0">
       <div className="mb-2.5 flex items-baseline justify-between gap-3">
-        <h3 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">{title}</h3>
+        <h3 className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">{title}</h3>
         {aside}
       </div>
       {children}

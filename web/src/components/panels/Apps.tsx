@@ -27,20 +27,20 @@ function AppRow({ path, detail }: { path: string; detail?: string }) {
     <li>
       <button
         type="button"
-        disabled={busy}
+        aria-disabled={busy || undefined}
         aria-current={front || undefined}
-        onClick={() => { current.get()?.open(path); current.get()?.focus() }}
+        onClick={() => { if (busy) return; current.get()?.open(path); current.get()?.focus() }}
         className={cn(
-          '-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+          '-mx-2 flex w-[calc(100%+1rem)] items-center gap-3 rounded-md px-2 py-2 text-left outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring aria-disabled:cursor-default aria-disabled:hover:bg-transparent',
           front && 'bg-accent hover:bg-accent',
         )}
       >
         <AppIcon path={path} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{name}</span>
-          <span className="block truncate text-xs text-muted-foreground">{summary}</span>
+          <span className="line-clamp-2 text-muted-foreground">{summary}</span>
         </span>
-        <span className="shrink-0 text-xs text-muted-foreground">{front ? <span className="font-medium text-accent-foreground">In front</span> : detail}</span>
+        <span className="shrink-0 text-[11px] text-muted-foreground">{front ? <span className="font-semibold text-accent-foreground">In front</span> : busy ? 'after the start' : detail}</span>
       </button>
     </li>
   )
@@ -75,7 +75,7 @@ export function Apps() {
           aria-label="APK file"
           onChange={e => { current.get()?.install(e.target.files?.[0]); e.target.value = '' }}
         />
-        <p className="mt-2.5 text-xs text-muted-foreground">Or drop the file anywhere on this page. It is read on this computer and is not sent anywhere.</p>
+        <p className="mt-2.5 text-muted-foreground">Or drop the file anywhere on this page. It is read on this computer and is not sent anywhere.</p>
       </div>
 
       <Section title="Included">

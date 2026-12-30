@@ -9,6 +9,7 @@ export function Chart({ values, top, color, label }: { values: number[]; top: nu
   const W = 120, H = 36
   const points = values.map((v, i) => `${(W - values.length + i + 1).toFixed(1)},${(H - (Math.min(v, top) / top) * (H - 2) - 1).toFixed(1)}`)
   const line = points.join(' ')
+  const [lastX, lastY] = (points.at(-1) ?? '0,0').split(',')
   return (
     <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label} className="h-12 w-full overflow-visible">
       <defs>
@@ -25,6 +26,7 @@ export function Chart({ values, top, color, label }: { values: number[]; top: nu
           <polyline points={line} fill="none" stroke={color} strokeWidth="1.5" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         </>
       )}
+      {values.length > 0 && <line x1={lastX} x2={lastX} y1={lastY} y2={lastY} stroke={color} strokeWidth="5" strokeLinecap="round" vectorEffect="non-scaling-stroke" />}
     </svg>
   )
 }

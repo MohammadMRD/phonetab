@@ -15,7 +15,7 @@ export function About() {
         <p>
           PhoneTab runs Android apps in this tab. The device is <A href="https://github.com/zhinea/tinydroid">Tinydroid</A>, a compatibility layer for Android 11 that is compiled to WebAssembly. It is not a video: the apps run on this computer.
         </p>
-        {demo && <p className="mt-3 rounded-md bg-waiting/15 px-3 py-2 text-waiting">This page runs a stand-in, not Tinydroid. It shows how the workspace behaves and runs no app.</p>}
+        {demo && <p className="mt-3 rounded-md bg-waiting/15 px-3 py-2 text-waiting-foreground">This page runs a stand-in, not Tinydroid. It shows how the workspace behaves and runs no app.</p>}
       </div>
 
       <Section title="What does not work">
@@ -34,9 +34,9 @@ export function About() {
           <li>Click and drag as a finger would. The wheel scrolls.</li>
           <li>A right click, or Esc, goes back.</li>
           <li>Type on the keyboard of the computer. Pasting works while the screen has the focus.</li>
-          <li>Add <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">?app=calculator</code> to the address to start with an included app.</li>
+          <li>Add <code className="rounded bg-muted px-1 py-0.5 font-mono text-[12px]">?app=calculator</code> to the address to start with an included app.</li>
         </ul>
-        <p className="mt-2 text-xs text-muted-foreground">The screen of the device is one picture that the runtime draws. Screen readers cannot read what is on it.</p>
+        <p className="mt-2 text-muted-foreground">The screen of the device is one picture that the runtime draws. Screen readers cannot read what is on it.</p>
       </Section>
 
       <Section title="Licences">
@@ -46,7 +46,7 @@ export function About() {
         <p className="mt-2">
           The parts of Android come from the Android Open Source Project. Everything in the device is listed in <A href="runtime/NOTICE.txt">NOTICE.txt</A> and <A href="runtime/NOTICE-android.txt">NOTICE-android.txt</A>. Some classes are from OpenJDK, under the GPL 2 with the Classpath Exception: <A href="runtime/openjdk-classes-src.tar.gz">their source code</A>.
         </p>
-        <p className="mt-2 text-xs text-muted-foreground">Android is a trademark of Google LLC. PhoneTab is not affiliated with or endorsed by Google or by the authors of Tinydroid.</p>
+        <p className="mt-2 text-muted-foreground">Android is a trademark of Google LLC. PhoneTab is not affiliated with or endorsed by Google or by the authors of Tinydroid.</p>
       </Section>
 
       <Section title="Source">

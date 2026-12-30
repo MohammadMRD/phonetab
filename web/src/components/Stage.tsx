@@ -14,7 +14,7 @@ import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { AppIcon } from './panels/Apps'
 
-const BEZEL = 10, KEYS = 44, GUTTER = 30, CAPTION = 44, MARGIN = 24
+const BEZEL = 10, KEYS = 44, GUTTER = 30, PLATE = 76, LINE = 28, MARGIN = 24
 
 type Mood = 'running' | 'waiting' | 'stopped'
 function status(s: Pick<DeviceState, 'phase' | 'drawn'>): { mood: Mood; label: string } {
@@ -25,13 +25,24 @@ function status(s: Pick<DeviceState, 'phase' | 'drawn'>): { mood: Mood; label: s
   return { mood: 'waiting', label: 'Starting' }
 }
 
-function Tool({ label, children, ...props }: { label: string; children: ReactNode } & React.ComponentProps<typeof Button>) {
+/** A tool of the toolbar. While it cannot be used it stays reachable and says why, instead of going silent. */
+function Tool({ label, off, onClick, className, children, ...props }: { label: string; off?: string | false; children: ReactNode } & React.ComponentProps<typeof Button>) {
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button variant="ghost" size="icon" aria-label={label} {...props}>{children}</Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          aria-disabled={off ? true : undefined}
+          onClick={off ? undefined : onClick}
+          className={cn(off && 'cursor-default text-muted-foreground/60 hover:bg-transparent hover:text-muted-foreground/60 active:translate-y-0', className)}
+          {...props}
+        >
+          {children}
+        </Button>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>{off ? `${label}. ${off}` : label}</TooltipContent>
     </Tooltip>
   )
 }
@@ -46,6 +57,7 @@ function Toolbar({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
   const [full, setFull] = useState(false)
   const { mood, label } = status({ phase, drawn })
   const live = phase === 'running' && drawn
+  const notYet = !live && 'The device is not running yet.'
   const device = () => current.get()
 
   useEffect(() => {
@@ -76,37 +88,41 @@ function Toolbar({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
     <header className="flex h-12 shrink-0 items-center gap-3 border-b bg-background pr-2 pl-4">
       {app ? <AppIcon path={app} className="size-6" /> : null}
       <h1 className="min-w-0 truncate text-[15px] font-semibold">{app ? appInfo(app).name : 'Home screen'}</h1>
-      <p className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground max-[420px]:sr-only" aria-live="polite">
+      <p className="flex shrink-0 items-center gap-1.5 text-muted-foreground" aria-live="polite">
         <span className={cn('size-2 rounded-full', mood === 'running' && 'bg-running', mood === 'waiting' && 'animate-pulse bg-waiting', mood === 'stopped' && 'bg-destructive')} />
-        {label}
+        <span className="max-[420px]:sr-only">{label}</span>
       </p>
-      {demo && <p className="shrink-0 rounded-sm max-sm:hidden bg-waiting/15 px-1.5 py-0.5 text-xs font-medium text-waiting">Stand-in, no Android</p>}
+      {demo && <p className="shrink-0 rounded-sm bg-waiting/15 px-1.5 py-0.5 text-[11px] font-semibold text-waiting-foreground">Stand-in<span className="max-sm:hidden">, no Android</span></p>}
 
       <div className="ml-auto flex items-center gap-0.5">
-        <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" aria-label="Take a picture of the screen" disabled={!live}><Camera /></Button>
-              </DropdownMenuTrigger>
-            </TooltipTrigger>
-            <TooltipContent>Take a picture of the screen</TooltipContent>
-          </Tooltip>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem onSelect={save}>Save as a PNG file</DropdownMenuItem>
-            <DropdownMenuItem onSelect={copy}>Copy to the clipboard</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
+        {live ? (
+          <DropdownMenu>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="ghost" size="icon" aria-label="Take a picture of the screen"><Camera /></Button>
+                </DropdownMenuTrigger>
+              </TooltipTrigger>
+              <TooltipContent>Take a picture of the screen</TooltipContent>
+            </Tooltip>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={save}>Save as a PNG file</DropdownMenuItem>
+              <DropdownMenuItem onSelect={copy}>Copy to the clipboard</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : (
+          <Tool label="Take a picture of the screen" off={notYet}><Camera /></Tool>
+        )}
         {recording ? (
           <Button variant="destructive" size="sm" onClick={() => device()?.stopRecording()}>
             <Square data-icon="inline-start" className="fill-current" />
             Stop recording
           </Button>
         ) : (
-          <Tool label="Record the screen as a video" disabled={!live} className="max-sm:hidden" onClick={() => device()?.startRecording()}><Video /></Tool>
+          <Tool label="Record the screen as a video" off={notYet} className="max-sm:hidden" onClick={() => device()?.startRecording()}><Video /></Tool>
         )}
         <Tool label={muted ? 'Turn the sound on' : 'Turn the sound off'} aria-pressed={muted} onClick={() => settings.patch({ muted: !muted })}>{muted ? <VolumeX /> : <Volume2 />}</Tool>
-        <Tool label="Give keys to places on the screen, for games" disabled={!live || !app} className="max-sm:hidden" onClick={() => { device()?.gameKeys(); device()?.focus() }}><Gamepad2 /></Tool>
+        <Tool label="Give keys to places on the screen, for games" off={notYet || (!app && 'Open an app first.')} className="max-sm:hidden" onClick={() => { device()?.gameKeys(); device()?.focus() }}><Gamepad2 /></Tool>
         <Tool label={full ? 'Leave full screen' : 'Full screen'} onClick={toggleFull}>{full ? <Minimize /> : <Maximize />}</Tool>
       </div>
     </header>
@@ -159,7 +175,7 @@ function Curtain() {
           <div className="h-full rounded-full bg-[#3ddc84] transition-[width] duration-200" style={{ width: `${bar}%` }} />
         </div>
       )}
-      {detail && <p className="max-w-[28ch] text-[13px] break-words text-[#c3c9d6]">{detail}</p>}
+      {detail && <p className="max-w-[28ch] break-words text-[#c3c9d6]">{detail}</p>}
       {again && <Button variant="secondary" className="mt-1" onClick={restart}>Try again</Button>}
     </div>
   )
@@ -183,6 +199,16 @@ function HardKey({ label, onPress, children }: { label: string; onPress: () => v
   )
 }
 
+/** One cell of the plate under the device. Its width is fixed, so a figure that changes moves nothing. */
+function Cell({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col justify-center border-l border-muted-foreground/30 px-3 first:border-l-0 first:pl-0">
+      <dt className="truncate text-[11px] tracking-wide text-muted-foreground uppercase">{label}</dt>
+      <dd className="truncate font-semibold">{children}</dd>
+    </div>
+  )
+}
+
 export function Stage({ glass }: { glass: RefObject<HTMLDivElement | null> }) {
   const stage = useRef<HTMLDivElement>(null)
   const [w, h] = useStore(deviceState, s => s.size)
@@ -203,35 +229,38 @@ export function Stage({ glass }: { glass: RefObject<HTMLDivElement | null> }) {
   // The largest phone that fits, and never larger than its own pixels.
   const tight = room.w < 520
   const gutter = measures && !tight ? GUTTER : 0
-  const freeW = room.w - 2 * (tight ? 8 : MARGIN) - 2 * BEZEL - 2 * gutter
-  const freeH = room.h - 2 * (tight ? 8 : MARGIN) - BEZEL - 6 - KEYS - gutter - (tight ? 0 : CAPTION)
+  const edge = tight ? 8 : MARGIN
+  const freeW = room.w - 2 * edge - 2 * BEZEL - 2 * gutter
+  const freeH = room.h - 2 * edge - BEZEL - 6 - KEYS - gutter - (tight ? LINE : PLATE)
   const width = Math.max(120, Math.floor(Math.min(w, freeW, (freeH * w) / h)))
   const height = Math.round((width * h) / w)
+  const scale = `${Math.round((width / w) * 100)}%`
   const device = () => current.get()
   const press = (code: number) => { device()?.press(code); device()?.focus() }
+  const rule = 'bg-muted-foreground'
 
   return (
     <main className="flex min-h-0 min-w-0 flex-1 flex-col">
       <Toolbar stage={stage} />
-      <div ref={stage} className="relative grid min-h-0 flex-1 place-items-center overflow-hidden bg-stage">
+      <div ref={stage} className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-stage">
         <div className="relative" style={{ paddingLeft: gutter, paddingRight: gutter, paddingTop: gutter }}>
           {gutter > 0 && (
             <>
-              <div aria-hidden className="absolute top-0 flex h-[30px] items-center gap-2 text-[11px] text-muted-foreground" style={{ left: gutter + BEZEL, width }}>
-                <span className="h-2 w-px bg-current" /><span className="h-px flex-1 bg-current opacity-50" />
-                <span>{w}</span>
-                <span className="h-px flex-1 bg-current opacity-50" /><span className="h-2 w-px bg-current" />
+              <div aria-hidden className="absolute top-0 flex h-[30px] items-center gap-2 text-[11px] text-muted-foreground transition-[width] duration-200 ease-out" style={{ left: gutter + BEZEL, width }}>
+                <span className={cn('h-2.5 w-px', rule)} /><span className={cn('h-px flex-1', rule)} />
+                <span><span className="font-semibold text-foreground">{w}</span> px</span>
+                <span className={cn('h-px flex-1', rule)} /><span className={cn('h-2.5 w-px', rule)} />
               </div>
-              <div aria-hidden className="absolute left-0 flex w-[30px] flex-col items-center gap-2 text-[11px] text-muted-foreground" style={{ top: gutter + BEZEL, height }}>
-                <span className="h-px w-2 bg-current" /><span className="w-px flex-1 bg-current opacity-50" />
-                <span className="[writing-mode:vertical-rl] rotate-180">{h}</span>
-                <span className="w-px flex-1 bg-current opacity-50" /><span className="h-px w-2 bg-current" />
+              <div aria-hidden className="absolute left-0 flex w-[30px] flex-col items-center gap-2 text-[11px] text-muted-foreground transition-[height] duration-200 ease-out" style={{ top: gutter + BEZEL, height }}>
+                <span className={cn('h-px w-2.5', rule)} /><span className={cn('w-px flex-1', rule)} />
+                <span className="[writing-mode:vertical-rl] rotate-180"><span className="font-semibold text-foreground">{h}</span> px</span>
+                <span className={cn('w-px flex-1', rule)} /><span className={cn('h-px w-2.5', rule)} />
               </div>
             </>
           )}
 
-          <div className="rounded-[26px] bg-[#0b1020] shadow-[0_18px_40px_-18px_rgb(11_16_32/0.55),0_2px_6px_rgb(11_16_32/0.2)] dark:bg-[oklch(0.27_0.036_268)] dark:shadow-[0_18px_40px_-18px_rgb(0_0_0/0.7)]" style={{ padding: `${BEZEL}px ${BEZEL}px 6px` }}>
-            <div ref={glass} className="relative overflow-hidden rounded-[17px] bg-[#0b1020]" style={{ width, height }}>
+          <div className="rounded-[26px] bg-[#0b1020] shadow-[0_18px_40px_-18px_rgb(11_16_32/0.55),0_2px_6px_rgb(11_16_32/0.2)] dark:bg-[oklch(0.36_0.04_268)] dark:shadow-[0_22px_44px_-16px_rgb(0_0_0/0.85)]" style={{ padding: `${BEZEL}px ${BEZEL}px 6px` }}>
+            <div ref={glass} className="relative overflow-hidden rounded-[17px] bg-[#0b1020] transition-[width,height] duration-200 ease-out has-[canvas:focus-visible]:ring-2 has-[canvas:focus-visible]:ring-ring" style={{ width, height }}>
               <Curtain />
             </div>
             <div className="flex gap-1 pt-1.5" style={{ height: KEYS, width }}>
@@ -241,21 +270,22 @@ export function Stage({ glass }: { glass: RefObject<HTMLDivElement | null> }) {
               <HardKey label="Keyboard" onPress={() => device()?.showKeyboard()}><Keyboard className="size-5" strokeWidth={1.75} /></HardKey>
             </div>
           </div>
-
-          {!tight && (
-            <div className="mt-3 flex items-baseline justify-between gap-4 border-t border-input pt-2 text-xs text-muted-foreground" style={{ marginLeft: BEZEL, marginRight: BEZEL, height: CAPTION - 12 }}>
-              <p className="truncate">
-                <span className="font-semibold text-foreground">{screen.label}</span> · {screen.dpi} dpi · shown at {Math.round((width / w) * 100)}%
-              </p>
-              {stats && (
-                <p className="flex shrink-0 gap-3">
-                  <span className="w-[4.5rem] text-right"><span className="font-semibold text-foreground">{megabytes(stats.used)}</span> MB</span>
-                  <span className="w-11 text-right"><span className="font-semibold text-foreground">{stats.fps}</span> fps</span>
-                </p>
-              )}
-            </div>
-          )}
         </div>
+
+        {tight ? (
+          <p className="mt-2 text-[11px] text-muted-foreground" style={{ height: LINE - 8 }}>
+            <span className="font-semibold text-foreground">{w} × {h}</span> px, shown at {scale}
+            {stats && <> · <span className="font-semibold text-foreground">{megabytes(stats.used)}</span> MB</>}
+          </p>
+        ) : (
+          <dl className="mt-6 grid grid-cols-[1.5fr_1fr_1fr_1fr_1fr] border-y border-muted-foreground/70" style={{ width: Math.min(Math.max(width + 2 * BEZEL, 500), room.w - 2 * MARGIN), height: PLATE - 24 - 2 }}>
+            <Cell label={screen.label}>{w} × {h} px</Cell>
+            <Cell label="Density">{screen.dpi} dpi</Cell>
+            <Cell label="Shown at">{scale}</Cell>
+            <Cell label="Memory">{stats ? `${megabytes(stats.used)} MB` : '–'}</Cell>
+            <Cell label="Frames">{stats ? (stats.fps ? `${stats.fps} fps` : 'idle') : '–'}</Cell>
+          </dl>
+        )}
       </div>
     </main>
   )

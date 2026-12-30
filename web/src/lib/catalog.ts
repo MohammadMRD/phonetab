@@ -14,7 +14,7 @@ const BUNDLED: Record<string, AppInfo> = {
   game2048: { name: '2048', summary: 'Slide tiles until one reads 2048', pkg: 'org.andstatus.game2048', icon: 'app-icons/game2048.png' },
   notes: { name: 'Notally', summary: 'Notes and lists', pkg: 'com.omgodse.notally', icon: 'app-icons/notes.png' },
   paint: { name: 'Pocket Paint', summary: 'Draw with brushes, shapes and layers', pkg: 'org.catrobat.paintroid', icon: 'app-icons/paint.png' },
-  puzzles: { name: 'Puzzles', summary: "Simon Tatham's collection of logic puzzles", pkg: 'name.boyle.chris.sgtpuzzles' },
+  puzzles: { name: 'Puzzles', summary: "Simon Tatham's logic puzzles", pkg: 'name.boyle.chris.sgtpuzzles', icon: 'app-icons/puzzles.png' },
 }
 
 export function appInfo(path: string): AppInfo {

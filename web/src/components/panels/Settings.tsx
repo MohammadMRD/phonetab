@@ -13,12 +13,12 @@ import { Section } from '../Panel'
 
 function Row({ label, hint, htmlFor, children }: { label: string; hint?: string; htmlFor?: string; children: ReactNode }) {
   return (
-    <div className="flex items-center justify-between gap-4 py-2">
-      <div className="min-w-0">
+    <div className="py-2">
+      <div className="flex min-h-7 items-center justify-between gap-4">
         <Label htmlFor={htmlFor} className="text-[13px] font-medium">{label}</Label>
-        {hint && <p className="mt-0.5 text-xs text-muted-foreground">{hint}</p>}
+        <div className="shrink-0">{children}</div>
       </div>
-      <div className="shrink-0">{children}</div>
+      {hint && <p className="mt-1 text-muted-foreground">{hint}</p>}
     </div>
   )
 }
@@ -69,7 +69,7 @@ export function SettingsPanel() {
         <Row label="Volume">
           <Slider aria-label="Volume" className="w-[168px]" min={0} max={1} step={0.05} disabled={s.muted} value={[s.volume]} onValueChange={([volume]) => settings.patch({ volume })} />
         </Row>
-        <p className="mt-1 text-xs text-muted-foreground">A browser lets the device make sound only after you have touched its screen.</p>
+        <p className="mt-1 text-muted-foreground">A browser lets the device make sound only after you have touched its screen.</p>
       </Section>
 
       <Section title="Data">

@@ -6,15 +6,19 @@ import { Chart } from '../Chart'
 import { Section } from '../Panel'
 
 function Reading({ title, value, unit, top, children }: { title: string; value: string; unit: string; top: string; children: ReactNode }) {
+  const edge = 'text-[11px] leading-none text-muted-foreground'
   return (
     <div className="border-b px-4 pt-4 pb-3">
       <div className="flex items-baseline justify-between">
         <h3 className="font-medium">{title}</h3>
-        <p><span className="text-xl font-semibold">{value}</span> <span className="text-muted-foreground">{unit}</span></p>
+        <p><span className="text-[15px] font-semibold">{value}</span> <span className="text-muted-foreground">{unit}</span></p>
       </div>
       <div className="mt-2 flex gap-2">
-        <div className="min-w-0 flex-1">{children}</div>
-        <div className="flex w-9 shrink-0 flex-col justify-between text-right text-[11px] leading-none text-muted-foreground">
+        <div className="min-w-0 flex-1">
+          {children}
+          <div className={`mt-1.5 flex justify-between ${edge}`}><span>2 min ago</span><span>now</span></div>
+        </div>
+        <div className={`flex h-12 w-9 shrink-0 flex-col justify-between text-right ${edge}`}>
           <span>{top}</span>
           <span>0</span>
         </div>
@@ -48,7 +52,7 @@ export function Performance() {
       <Reading title="Memory" value={megabytes(stats.used)} unit="MB" top={String(memoryTop)}>
         <Chart values={history.memory} top={memoryTop} color="var(--series-memory)" label={`Memory over the last two minutes, now ${megabytes(stats.used)} megabytes`} />
       </Reading>
-      <Reading title="Frames" value={String(stats.fps)} unit="per second" top={String(framesTop)}>
+      <Reading title="Frames" value={String(stats.fps)} unit={stats.fps ? 'per second' : 'per second, nothing moves'} top={String(framesTop)}>
         <Chart values={history.frames} top={framesTop} color="var(--series-frames)" label={`Frames per second over the last two minutes, now ${stats.fps}`} />
       </Reading>
       <Reading title="Busy" value={String(Math.round(history.busy.at(-1) ?? 0))} unit="% of the time" top="100">
@@ -61,7 +65,7 @@ export function Performance() {
           <Fact name="Mapped">{megabytes(stats.mapped)} MB</Fact>
           <Fact name="Taken from the browser">{megabytes(stats.linear)} MB</Fact>
         </dl>
-        <p className="mt-2 text-xs text-muted-foreground">A browser gives memory back only when an app is closed, so the last figure is higher than what is in use.</p>
+        <p className="mt-2 text-muted-foreground">A browser gives memory back only when an app is closed, so the last figure is higher than what is in use.</p>
       </Section>
 
       <Section title="Machine">

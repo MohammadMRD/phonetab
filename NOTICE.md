@@ -26,7 +26,7 @@ These are stored in this repository or become part of the built page.
 
 | Part | Licence |
 |---|---|
-| Icons of the included apps in `web/public/app-icons/`: [OpenCalc](https://f-droid.org/packages/com.darkempire78.opencalculator/) (GPL 3.0), [2048](https://f-droid.org/packages/org.andstatus.game2048/) (Apache 2.0), [Notally](https://f-droid.org/packages/com.omgodse.notally/) (GPL 3.0), [Pocket Paint](https://f-droid.org/packages/org.catrobat.paintroid/) (AGPL 3.0) | those of the apps, taken from their pages on F-Droid and scaled down |
+| Icons of the included apps in `web/public/app-icons/`: [OpenCalc](https://f-droid.org/packages/com.darkempire78.opencalculator/) (GPL 3.0), [2048](https://f-droid.org/packages/org.andstatus.game2048/) (Apache 2.0), [Notally](https://f-droid.org/packages/com.omgodse.notally/) (GPL 3.0), [Pocket Paint](https://f-droid.org/packages/org.catrobat.paintroid/) (AGPL 3.0), [Puzzles](https://github.com/chrisboyle/sgtpuzzles) (MIT) | those of the apps, taken from their pages on F-Droid, and for Puzzles from its repository, and scaled down |
 | [Archivo](https://github.com/Omnibus-Type/Archivo), the typeface | SIL Open Font License 1.1 |
 | [React](https://react.dev), [Radix UI](https://www.radix-ui.com), [shadcn/ui](https://ui.shadcn.com), [Tailwind CSS](https://tailwindcss.com), [Sonner](https://sonner.emilkowal.ski), [Vaul](https://vaul.emilkowal.ski) | MIT |
 | [Lucide](https://lucide.dev), the icons of the page | ISC |
