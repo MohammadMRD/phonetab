@@ -1,17 +1,28 @@
 # PhoneTab: Android apps in a browser tab
 PORT ?= 8080
+NPM = npm --prefix web
 
-.PHONY: help run fetch serve test
+.PHONY: help run dev fetch build serve check
 help: ## show this help
 	@echo "PhoneTab: Android apps in a browser tab"; sed -n 's/^\([a-z]*\):.*## /  make \1\t/p' Makefile
 
-run: fetch serve ## fetch, then serve
+run: fetch build serve ## fetch the runtime, build the page and serve it
 
-fetch: ## download the bundle of the latest successful build into dist/
+dev: web/node_modules ## work on the page: http://localhost:5173, with the runtime in dist/ or else the stand-in
+	$(NPM) run dev
+
+fetch: ## download the runtime of the latest successful build into dist/
 	./scripts/fetch.sh
 
-serve: ## serve dist/ on http://localhost:$(PORT)
-	node scripts/serve.mjs $(PORT)
+build: web/node_modules ## build the page with the runtime into web/dist/
+	$(NPM) run build
 
-test: ## test the local server
-	node --test scripts/*.test.mjs
+serve: ## serve web/dist/ on http://localhost:$(PORT)
+	$(NPM) run preview -- --port $(PORT) --strictPort
+
+check: web/node_modules ## lint, types, unit tests and browser tests of the page
+	$(NPM) run lint && $(NPM) run typecheck && $(NPM) test && $(NPM) run e2e
+
+web/node_modules: web/package-lock.json
+	$(NPM) ci
+	@touch $@
