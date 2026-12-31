@@ -1,5 +1,6 @@
 import { toast } from 'sonner'
 import { appId, megabytesOfDownload } from '@/lib/format'
+import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
 import { KEY, keyCode, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice } from './protocol'
 
@@ -227,7 +228,10 @@ export class Device {
       else if (!this.writing && document.activeElement === field) canvas.focus({ preventScroll: true })
     } else if (kind === 'pick') document.dispatchEvent(new Event('phonetab:pick'))
     else if (kind === 'removed') deviceState.set(s => ({ ...s, installed: s.installed.filter(p => p !== value) }))
-    else if (kind === 'url') {
+    else if (kind === 'place') {
+      settings.patch({ panel: 'settings' })
+      toast('The app wants to know where the device is', { description: settings.get().place === 'off' ? 'Choose what apps are told under Location, then go back to the app.' : 'A location is set. Allow the app to know it, if it asks.' })
+    } else if (kind === 'url') {
       if (/^https?:/.test(value)) toast('The app wants to open a page', { description: value.slice(0, 90), action: { label: 'Open', onClick: () => window.open(value, '_blank', 'noopener') } })
     } else if (kind === 'crash') toast.error('The app has stopped', { description: value.split('\n')[0].slice(0, 160) })
     else if (kind === 'full') toast.warning('The storage of the browser is full', { description: 'The latest data was not saved.' })

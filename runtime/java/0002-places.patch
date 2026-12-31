@@ -43,6 +43,45 @@ index a823560..400e07c 100644
          return l;
      }
      static boolean explain(String perm) { for (Group g : GROUPS) if (g.of(perm)) return !Pm.granted.contains(perm) && g.refused() == 1; return false; }
+diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
+index 6bca34a..b2c5ce1 100644
+--- a/java/tinydroid/Atm.java
++++ b/java/tinydroid/Atm.java
+@@ -471,6 +471,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+     private boolean system(Intent i) {
+         String a = String.valueOf(i.getAction()), s = String.valueOf(i.getScheme());
+         if (Intent.ACTION_VIEW.equals(a) && (s.equals("http") || s.equals("https"))) { String b = Pm.get().names(); if (!b.isEmpty()) Sys.host("return" + b + " " + Boot.file); Sys.host("url " + i.getDataString()); return true; }
++        // the page around the device says where it is, and has the setting for that
++        if (a.equals(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) { Sys.host("place"); return true; }
+         String t = null;
+         if (a.startsWith("android.settings.") || Pm.settings(a) || a.equals("android.app.role.action.REQUEST_ROLE") || a.startsWith("android.app.action.")) t = tr("Tinydroid has no settings page for this");
+         else if (Intent.ACTION_CHOOSER.equals(a)) { t = tr("No apps can perform this action."); }
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index 176037a..d24cd6e 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -181,6 +181,7 @@ public abstract class Pm extends IPackageManager.Stub {
+         PackageParser.Package p = pkg(pkg);
+         if (p == null) return -1;
+         if ("android".equals(pkg) || p == app && Probe.may(name)) return 0;
++        if (Places.lends(name)) return 0;
+         // the shared storage is open to every app that asks for it
+         if (dangerous(name) && !name.endsWith("_EXTERNAL_STORAGE") && !name.endsWith("MEDIA_LOCATION")) return granted.contains(name) ? 0 : -1;
+         return p.requestedPermissions.contains(name) ? 0 : -1;
+@@ -250,11 +251,12 @@ public abstract class Pm extends IPackageManager.Stub {
+     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
+     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
+     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
+-    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
++    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+     public ParceledListSlice getSystemAvailableFeatures() {
+         ArrayList<FeatureInfo> l = new ArrayList<>();
+         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
+         if (phone()) Collections.addAll(n, PHONE);
++        if (Places.known()) Collections.addAll(n, Places.FEATURES);
+         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
+         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
+         FeatureInfo gl = new FeatureInfo(); gl.reqGlEsVersion = 0x30000; l.add(gl);
 diff --git a/java/tinydroid/Services.java b/java/tinydroid/Services.java
 index a75f73b..4aa9055 100644
 --- a/java/tinydroid/Services.java
@@ -55,3 +94,20 @@ index a75f73b..4aa9055 100644
              case "connectivity": return Sys.implement(Misc.Net.class);
              case "netpolicy": return Sys.implement(Misc.Policy.class);
              case "network_management": return Sys.implement(Misc.Wires.class);
+diff --git a/java/tinydroid/Settings.java b/java/tinydroid/Settings.java
+index 0c438bb..915b945 100644
+--- a/java/tinydroid/Settings.java
++++ b/java/tinydroid/Settings.java
+@@ -42,7 +42,11 @@ public abstract class Settings extends Binder implements IContentProvider {
+         for (String k : plain.keySet()) if (!v.containsKey(k)) s.append('-').append(k).append('\n');
+         if (s.length() == 0) FILE.delete(); else Apps.write(FILE, s.toString().getBytes());
+     }
+-    synchronized String get(String table, String k) { return v.get(table + "/" + k); }
++    synchronized String get(String table, String k) {
++        // is the location switched on, and how? Many apps look here
++        if (table.equals("secure") && k.equals("location_mode")) return Places.known() ? "3" : "0";
++        if (table.equals("secure") && k.equals("location_providers_allowed")) return Places.known() ? "gps,network" : "";
++        return v.get(table + "/" + k); }
+     void put(String table, String k, String x) {
+         String at = table + "/" + k;
+         synchronized (this) {

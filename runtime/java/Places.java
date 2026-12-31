@@ -13,6 +13,7 @@ import java.util.*;
  */
 abstract class Places extends ILocationManager.Stub {
     private static final String[] BY = { LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.PASSIVE_PROVIDER };
+    static final String[] FEATURES = { "android.hardware.location", "android.hardware.location.gps", "android.hardware.location.network" };
     /** Somebody who wants to hear of it: how often in ms, how many times still, and what was said last */
     private static final class Ear { ILocationListener l; PendingIntent p; String by; long every, next, end; int left; String last; }
     private final List<Ear> ears = new ArrayList<>();
@@ -22,8 +23,13 @@ abstract class Places extends ILocationManager.Stub {
     private static String said() { return SystemProperties.get("tinydroid.place", ""); }
     /** Is there anything to tell? */
     static boolean known() { return !said().isEmpty(); }
-    private static boolean may() { String me = Pm.get().app.packageName; return Pm.get().perm("android.permission.ACCESS_FINE_LOCATION", me) == 0 || fuzzy(); }
-    private static boolean fuzzy() { String me = Pm.get().app.packageName; return Pm.get().perm("android.permission.ACCESS_FINE_LOCATION", me) != 0 && Pm.get().perm("android.permission.ACCESS_COARSE_LOCATION", me) == 0; }
+    private static final String FINE = "android.permission.ACCESS_FINE_LOCATION", ROUGH = "android.permission.ACCESS_COARSE_LOCATION";
+    // (what somebody has allowed, and not what `lends` says)
+    private static boolean may() { return Pm.granted.contains(FINE) || Pm.granted.contains(ROUGH); }
+    private static boolean fuzzy() { return !Pm.granted.contains(FINE); }
+    /** microG works in the process of the app, and waits until it has all of these itself, also those that the app never asks for. On a phone Google's services have them. It gets them
+     *  as soon as the app may know the place; how exactly is up to `now`. */
+    static boolean lends(String perm) { return (perm.equals(FINE) || perm.equals(ROUGH) || perm.equals("android.permission.ACCESS_BACKGROUND_LOCATION")) && may() && Gms.pkg(Gms.GMS) != null; }
     /** May the app know it? One that was made before apps had to ask does not expect a no: it hears nothing. */
     private static boolean ok() {
         if (may()) return true;
