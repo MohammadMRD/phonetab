@@ -108,3 +108,21 @@ test('opens panels as a sheet on a phone @phone', async ({ page }) => {
   await page.getByRole('button', { name: 'Apps', exact: true }).click()
   await expect(page.getByRole('dialog').getByRole('button', { name: /OpenCalc/ })).toBeVisible()
 })
+
+test('microG comes and goes with its switch', async ({ page }) => {
+  await page.route('**/runtime/microg/*', route => route.fulfill({ body: 'PK' }))
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const microg = page.getByRole('switch', { name: /microG/ })
+  await microg.click()
+  await expect(microg).toBeEnabled()
+  await expect(microg).toBeChecked()
+  await microg.click()
+  await expect(microg).not.toBeChecked()
+})
+
+test('says so when microG is not there', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('switch', { name: /microG/ }).click()
+  await expect(page.getByText('microG could not be loaded')).toBeVisible()
+  await expect(page.getByRole('switch', { name: /microG/ })).not.toBeChecked()
+})

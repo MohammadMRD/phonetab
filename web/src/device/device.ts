@@ -17,6 +17,8 @@ export interface DeviceState {
   /** when the app in front was started, in the time of performance.now() */
   since: number
   size: [number, number]
+  /** apps can reach the network; null until it is known */
+  online: boolean | null
   /** whether the browser gave the device a disk; null until it is known */
   persistent: boolean | null
   bundled: { path: string; size: number }[]
@@ -41,6 +43,9 @@ export interface Options {
   height: number
   dpi: number
   level: number
+  graphics: boolean
+  network: boolean
+  relay: string
   forget?: boolean
   open?: string
 }
@@ -49,7 +54,7 @@ const HISTORY = 120
 const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
-  phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], persistent: null,
+  phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
   bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, unseen: 0,
 })
 
@@ -72,7 +77,21 @@ export function clearLogs() {
   logTick.set(n => n + 1)
 }
 
+/** Its two packages: where they are beside the runtime, and in the device */
+export const MICROG = [{ file: 'gms.apk', path: '/data/app/microg-gms.apk' }, { file: 'store.apk', path: '/data/app/microg-store.apk' }]
+
 const RUNTIME = new URL('runtime/', document.baseURI).href
+
+/** The relay that apps go out through: the one that was named, or the one of the server that this page comes from, if it has one. */
+async function findRelay({ network, relay }: Options): Promise<string | null> {
+  if (!network) return null
+  if (relay) return URL.canParse(relay) && /^wss?:$/.test(new URL(relay).protocol) ? relay : null
+  const own = new URL('relay', document.baseURI)
+  // a server without one answers with an error, or with this page
+  const there = await fetch(own).then(r => r.status === 204, () => false)
+  own.protocol = own.protocol === 'https:' ? 'wss:' : 'ws:'
+  return there ? own.href : null
+}
 
 /** One run of the device: a canvas, the worker that draws on it, and everything that feeds it. */
 export class Device {
@@ -120,12 +139,14 @@ export class Device {
   }
 
   private async boot(screen: OffscreenCanvas) {
-    const answer = await fetch(RUNTIME + 'packs.json')
+    const [answer, relay] = await Promise.all([fetch(RUNTIME + 'packs.json'), findRelay(this.options)])
     if (!answer.ok) throw new Error(`runtime/packs.json: ${answer.status}`)
     const list: PackList = await answer.json()
     const { options } = this
     this.names = list.apps
+    if (this.ending.signal.aborted) return
     deviceState.patch({
+      online: !!relay,
       demo: !!list.demo,
       bundled: Object.entries(list.apps).map(([path, pack]) => ({ path, size: list.packs[pack]?.size ?? 0 })),
     })
@@ -134,7 +155,7 @@ export class Device {
       {
         t: 'init', canvas: screen, dpi: options.dpi, wasm: RUNTIME + 'tinydroid.wasm',
         packs: list.packs.map(p => ({ url: RUNTIME + p.file, size: p.size })),
-        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, ...(open ? { open } : {}),
+        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, ...(open ? { open } : {}),
       },
       [screen],
     )
@@ -247,6 +268,18 @@ export class Device {
     log(`reading ${file.name}`)
     this.send({ t: 'add', file })
     return true
+  }
+
+  /** Install microG, which stands in for Google's services, or remove it. Apps find it from their next start on. */
+  async microg(on: boolean) {
+    if (!on) return this.send({ t: 'remove', paths: MICROG.map(m => m.path) })
+    const files = await Promise.all(MICROG.map(async ({ file, path }) => {
+      const answer = await fetch(`${RUNTIME}microg/${file}`, { signal: this.ending.signal }), blob = await answer.blob()
+      // a server without it answers with an error, or with this page
+      if (!answer.ok || await blob.slice(0, 2).text() !== 'PK') throw new Error('missing')
+      return new File([blob], path.slice(path.lastIndexOf('/') + 1))
+    }))
+    this.send({ t: 'add', files })
   }
 
   wipe() {

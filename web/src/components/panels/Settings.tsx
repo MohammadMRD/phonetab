@@ -1,11 +1,14 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
+import { toast } from 'sonner'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { deviceState, MICROG } from '@/device/device'
 import { current, restart } from '@/device/session'
 import { LOG_LEVELS, SCREENS, settings, type ScreenId, type Settings } from '@/lib/settings'
 import { useStore } from '@/lib/store'
@@ -25,6 +28,14 @@ function Row({ label, hint, htmlFor, children }: { label: string; hint?: string;
 
 export function SettingsPanel() {
   const s = useStore(settings)
+  const { online, installed } = useStore(deviceState)
+  const [fetching, setFetching] = useState(false)
+  const microg = (on: boolean) => {
+    setFetching(on)
+    current.get()?.microg(on)
+      .catch(() => toast.error('microG could not be loaded', { description: 'This copy of PhoneTab may not include it.' }))
+      .finally(() => setFetching(false))
+  }
   /** these are read when the device starts, so it starts again */
   const andRestart = (part: Partial<Settings>) => { settings.patch(part); restart() }
 
@@ -54,12 +65,38 @@ export function SettingsPanel() {
             </SelectContent>
           </Select>
         </Row>
+        <Row label="Draw on the graphics card" hint="Much faster in games. Turn it off if an app looks wrong." htmlFor="graphics">
+          <Switch id="graphics" checked={s.graphics} onCheckedChange={graphics => andRestart({ graphics })} />
+        </Row>
         <Row label="Log" hint="How much the device writes down. More is slower.">
           <Select value={String(s.logLevel)} onValueChange={v => andRestart({ logLevel: +v })}>
             <SelectTrigger size="sm" aria-label="Detail of the log" className="w-[168px]"><SelectValue /></SelectTrigger>
             <SelectContent>{LOG_LEVELS.map(l => <SelectItem key={l.value} value={String(l.value)}>{l.label}</SelectItem>)}</SelectContent>
           </Select>
         </Row>
+      </Section>
+
+      <Section title="Network">
+        <Row label="Let apps use the network" hint={!s.network ? undefined : online ? 'Connected through the relay' : online === false ? 'There is no relay here, so apps are offline' : undefined} htmlFor="network">
+          <Switch id="network" checked={s.network} onCheckedChange={network => andRestart({ network })} />
+        </Row>
+        {s.network && (
+          <form onSubmit={e => { e.preventDefault(); andRestart({ relay: String(new FormData(e.currentTarget).get('relay')).trim() }) }}>
+            <Row label="Relay" hint="A page cannot open connections itself. Leave this empty to use the server that this page comes from." htmlFor="relay">
+              <div className="flex gap-1.5">
+                <Input id="relay" name="relay" key={s.relay} defaultValue={s.relay} type="url" pattern="wss?://.*" placeholder="wss://" className="h-7 w-[132px]" />
+                <Button type="submit" size="sm" variant="outline">Use</Button>
+              </div>
+            </Row>
+          </form>
+        )}
+      </Section>
+
+      <Section title="Google services">
+        <Row label="Stand-in for Google (microG)" hint={fetching ? 'Loading 28 MB' : 'Free software that some apps accept in place of Google Play Services. 28 MB. The app in front is closed.'} htmlFor="microg">
+          <Switch id="microg" disabled={fetching} checked={fetching || installed.includes(MICROG[0].path)} onCheckedChange={microg} />
+        </Row>
+        <p className="mt-1 text-muted-foreground">Apps are shown Google's signature for it, because they insist on that. When an app asks for push messages, this device registers with Google, without an account. Purchases, licences and device checks do not work.</p>
       </Section>
 
       <Section title="Sound">

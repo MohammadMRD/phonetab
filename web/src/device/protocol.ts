@@ -35,10 +35,18 @@ export type ToDevice =
       forget: boolean
       level: number
       trace: number
+      /** false: the processor draws what apps draw with OpenGL */
+      gl: boolean
+      /** translate the code of apps into WebAssembly while they run */
+      quick: boolean
+      /** address of the relay that connections go through; null: there is no network */
+      relay: string | null
       open?: string
     }
   | { t: 'open'; what: string }
   | { t: 'add'; file: File }
+  | { t: 'add'; files: File[] }
+  | { t: 'remove'; paths: string[] }
   | { t: 'wipe' }
   | { t: 'save' }
   | { t: 'sound' }

@@ -23,6 +23,12 @@ export interface Settings {
   volume: number
   muted: boolean
   measures: boolean
+  /** let the graphics card draw what apps draw with OpenGL */
+  graphics: boolean
+  /** apps may use the network, through a relay */
+  network: boolean
+  /** address of a relay elsewhere; empty: the one beside this page */
+  relay: string
   panel: PanelId | null
 }
 export type PanelId = 'apps' | 'logs' | 'performance' | 'settings' | 'about'
@@ -34,5 +40,8 @@ export const settings = createSavedStore<Settings>('phonetab.settings', {
   volume: 1,
   muted: false,
   measures: true,
+  graphics: true,
+  network: true,
+  relay: '',
   panel: 'apps',
 })

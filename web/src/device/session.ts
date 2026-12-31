@@ -11,8 +11,8 @@ export const restart = () => run.set(n => n + 1)
 
 export function startDevice(glass: HTMLElement) {
   const query = new URLSearchParams(location.search)
-  const { screen, logLevel, volume, muted } = settings.get()
-  const device = new Device(glass, { ...SCREENS[screen], level: logLevel, forget: query.has('forget'), open: query.get('app') ?? undefined })
+  const { screen, logLevel, volume, muted, graphics, network, relay } = settings.get()
+  const device = new Device(glass, { ...SCREENS[screen], level: logLevel, graphics, network, relay, forget: query.has('forget'), open: query.get('app') ?? undefined })
   device.setVolume(muted ? 0 : volume)
   current.set(device)
   return () => {

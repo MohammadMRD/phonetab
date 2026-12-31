@@ -1,7 +1,7 @@
 import { Upload } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Button } from '@/components/ui/button'
-import { deviceState } from '@/device/device'
+import { deviceState, MICROG } from '@/device/device'
 import { current } from '@/device/session'
 import { appInfo } from '@/lib/catalog'
 import { size } from '@/lib/format'
@@ -48,7 +48,7 @@ function AppRow({ path, detail }: { path: string; detail?: string }) {
 
 export function Apps() {
   const bundled = useStore(deviceState, s => s.bundled)
-  const installed = useStore(deviceState, s => s.installed)
+  const installed = useStore(deviceState, s => s.installed).filter(path => !MICROG.some(m => m.path === path))
   const persistent = useStore(deviceState, s => s.persistent)
   const picker = useRef<HTMLInputElement>(null)
 

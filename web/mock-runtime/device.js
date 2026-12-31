@@ -55,7 +55,8 @@ const on = {
     await start(m.open || '');
   },
   open(m) { return start(m.what); },
-  async add(m) { const p = '/data/app/' + m.file.name.replace(/[^\w.-]+/g, '_'); if (!apks.includes(p)) apks.push(p); post({ added: p }); await start(''); },
+  async add(m) { for (const f of m.files ?? [m.file]) { const p = '/data/app/' + f.name.replace(/[^\w.-]+/g, '_'); if (!apks.includes(p)) apks.push(p); post({ added: p }); } await start(''); },
+  async remove(m) { for (const p of m.paths) { apks.splice(apks.indexOf(p), 1); post({ event: 'removed ' + p }); } await start(''); },
   wipe() { apks = []; post({ wiped: 1 }); },
   touch(m) {
     if (!running || m.a !== 1) return;
