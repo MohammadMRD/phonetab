@@ -27,7 +27,7 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 | | |
 |---|---|
 | **Open apps** | Five open-source apps are included. Any single `.apk` can be opened from a file or dropped on the page. It is read on your computer and is not sent anywhere. |
-| **Use them** | Click and drag as a finger would, scroll with the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
+| **Use them** | Click and drag as a finger would, scroll with the wheel, zoom with two fingers or with Ctrl or Cmd and the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
 | **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
 | **Take pictures** | Save the screen as a PNG, copy it to the clipboard, or record it as a video. |
 | **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |

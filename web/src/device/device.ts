@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 import { appId, megabytesOfDownload } from '@/lib/format'
 import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
-import { KEY, keyCode, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice } from './protocol'
+import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice } from './protocol'
 
 export type Phase = 'loading' | 'starting' | 'running' | 'taken' | 'stopped' | 'failed'
 
@@ -52,6 +52,8 @@ export interface Options {
 }
 
 const HISTORY = 120
+/** The number of the second finger */
+const FURTHER = 1000
 const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
@@ -104,6 +106,8 @@ export class Device {
   private ready = false
   private writing = false
   private composing = false
+  private pinching: { x: number; y: number; apart: number } | null = null
+  private lifting = 0
   private typed = ''
   private tapped = { x: 0, y: 0 }
   private lastInsns = 0
@@ -323,10 +327,30 @@ export class Device {
     this.field.value = this.typed = ''
   }
 
+  /** Where a finger is, and when it was there */
+  private finger(e: PointerEvent) {
+    return { ...this.point(e), at: performance.timeOrigin + e.timeStamp }
+  }
+
   private point(e: MouseEvent) {
     const r = this.canvas.getBoundingClientRect()
     const [w, h] = deviceState.get().size
     return { x: ((e.clientX - r.left) / r.width) * w, y: ((e.clientY - r.top) / r.height) * h }
+  }
+
+  /** The wheel with Ctrl or Cmd, which is also what browsers make of two fingers on a touchpad: two fingers on the glass that go apart or together. */
+  private pinch(e: WheelEvent) {
+    const [width] = deviceState.get().size
+    // Android takes two fingers for a pinch only when they are 27 mm apart, about half of the screen: they begin where there is room for their way
+    const at = this.pinching ?? { ...this.point(e), apart: width * (e.deltaY > 0 ? 0.44 : 0.25) }
+    const say = (a: 0 | 1 | 2) => pair(at.x, at.y, at.apart, width).forEach((p, k) => this.send({ t: 'touch', a, who: FURTHER + k, ...p }))
+    clearTimeout(this.lifting)
+    if (!this.pinching) { this.pinching = at; say(0) }
+    at.apart *= Math.exp(-Math.max(-25, Math.min(25, e.deltaY * (e.deltaMode ? 33 : 1))) / 100)
+    say(2)
+    const lift = () => { this.pinching = null; say(1) }
+    // no room to go on: the next turn begins anew
+    if (at.apart > width * 0.5 || at.apart < width * 0.24) lift(); else this.lifting = window.setTimeout(lift, 160)
   }
 
   private place([left, top, , bottom]: [number, number, number, number]) {
@@ -346,22 +370,37 @@ export class Device {
     const { canvas, field } = this
     const on = { signal: this.ending.signal }
     let down = false
+    // fingers after the first one, on a screen that can be touched: their numbers begin far above those that the device gives to keys
+    const more = new Map<number, number>()
 
     canvas.addEventListener('mousedown', e => { if (this.writing) e.preventDefault() }, on)
     canvas.addEventListener('pointerdown', e => {
+      if (!e.isPrimary && e.pointerType === 'touch') {
+        let who = FURTHER
+        while ([...more.values()].includes(who)) who++
+        more.set(e.pointerId, who)
+        canvas.setPointerCapture(e.pointerId)
+        return this.send({ t: 'touch', a: 0, who, ...this.finger(e) })
+      }
       if (!e.isPrimary || e.button) return
       if (this.composing) { field.blur(); field.focus({ preventScroll: true }) }
       this.wake()
       down = true
       this.tapped = this.point(e)
       canvas.setPointerCapture(e.pointerId)
-      this.send({ t: 'touch', a: 0, ...this.tapped })
+      this.send({ t: 'touch', a: 0, ...this.finger(e) })
     }, on)
-    canvas.addEventListener('pointermove', e => { if (down && e.isPrimary) this.send({ t: 'touch', a: 2, ...this.point(e) }) }, on)
-    canvas.addEventListener('pointerup', e => { if (down && e.isPrimary) { down = false; this.send({ t: 'touch', a: 1, ...this.point(e) }) } }, on)
-    canvas.addEventListener('pointercancel', e => { if (down) { down = false; this.send({ t: 'touch', a: 3, ...this.point(e) }) } }, on)
+    canvas.addEventListener('pointermove', e => { if (down && e.isPrimary) this.send({ t: 'touch', a: 2, ...this.finger(e) }) }, on)
+    canvas.addEventListener('pointerup', e => { if (down && e.isPrimary) { down = false; this.send({ t: 'touch', a: 1, ...this.finger(e) }) } }, on)
+    canvas.addEventListener('pointercancel', e => { if (down) { down = false; this.send({ t: 'touch', a: 3, ...this.finger(e) }) } }, on)
+    for (const [name, a] of [['pointermove', 2], ['pointerup', 1], ['pointercancel', 3]] as const) canvas.addEventListener(name, e => {
+      const who = more.get(e.pointerId)
+      if (!who) return
+      if (a !== 2) more.delete(e.pointerId)
+      this.send({ t: 'touch', a, who, ...this.finger(e) })
+    }, on)
     canvas.addEventListener('contextmenu', e => { e.preventDefault(); this.press(KEY.back) }, on)
-    canvas.addEventListener('wheel', e => { e.preventDefault(); this.send({ t: 'wheel', ...this.point(e), ...wheelDrag(e) }) }, { ...on, passive: false })
+    canvas.addEventListener('wheel', e => { e.preventDefault(); if (e.ctrlKey || e.metaKey) this.pinch(e); else this.send({ t: 'wheel', ...this.point(e), ...wheelDrag(e) }) }, { ...on, passive: false })
 
     // A key is down for as long as somebody holds it, and comes up as what it went down as.
     const held = new Map<string, number>()

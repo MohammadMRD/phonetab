@@ -33,6 +33,7 @@ export function About() {
       <Section title="Using it">
         <ul className="list-disc space-y-1.5 pl-4 marker:text-muted-foreground">
           <li>Click and drag as a finger would. The wheel scrolls.</li>
+          <li>Zoom with two fingers on a touchpad or a touch screen, or with the wheel while you hold Ctrl or Cmd.</li>
           <li>A right click, or Esc, goes back.</li>
           <li>Type on the keyboard of the computer. Pasting works while the screen has the focus.</li>
           <li>Add <code className="rounded bg-muted px-1 py-0.5 font-mono text-[12px]">?app=calculator</code> to the address to start with an included app.</li>

@@ -261,6 +261,37 @@ index 808a3d6..1c75c95 100644
  pub mod keymap;
  pub mod lang;
  pub mod loader;
+diff --git a/core/src/machine.rs b/core/src/machine.rs
+index 6490b1b..2eea872 100644
+--- a/core/src/machine.rs
++++ b/core/src/machine.rs
+@@ -418,8 +418,10 @@ impl Machine {
+     pub fn cooled(&self) -> u64 { self.keep.cold }
+     pub fn kept(&mut self) -> (u32, u64, u64) { (self.keep.count, self.keep.ns, std::mem::take(&mut self.keep.peak)) }
+     /// 0 down, 1 up, 2 move, 3 cancel. The hands of a person: those of a program are in robot.rs
+-    pub fn touch(&mut self, action: i32, x: f32, y: f32) {
+-        let now = self.vm.host.now();
++    pub fn touch(&mut self, action: i32, x: f32, y: f32) { let now = self.vm.host.now(); self.touch_at(action, x, y, now) }
++    /// The same for a finger that was there at this moment, in the time of the host: it may be over by now, and how fast a finger goes follows from it
++    pub fn touch_at(&mut self, action: i32, x: f32, y: f32, at: u64) {
++        let now = at.min(self.vm.host.now());
+         if action == 0 { wake(&mut self.vm, now); }
+         self.vm.ext.fw.pulse.hand = now;
+         // a finger on the status bar pulls down what is there, if there is something; the app hears nothing of it
+@@ -432,6 +434,13 @@ impl Machine {
+         self.went = if action == 2 { ms } else { 0 };
+         crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, time: now as i64, key: 0, meta: 0 });
+     }
++    /// A further finger, besides the one of `touch`: 0 down, 1 up, 2 move, 3 cancel. `who` is any number that keys do not use (keymap.rs)
++    pub fn finger(&mut self, who: i32, action: i32, x: f32, y: f32, at: u64) {
++        let now = at.min(self.vm.host.now());
++        if action == 0 { wake(&mut self.vm, now); }
++        self.vm.ext.fw.pulse.hand = now;
++        crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, time: now as i64, key: 0, meta: who });
++    }
+     /// The wheel of a mouse was turned over this point, or two fingers moved on a touchpad: go on by so much. `notch`: it comes in big steps.
+     pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
+         let now = self.vm.host.now();
 diff --git a/core/src/vm.rs b/core/src/vm.rs
 index 157f7eb..ee7c838 100644
 --- a/core/src/vm.rs
@@ -352,7 +383,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..e7fc656 100644
+index a48d0f5..91d3cee 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -442,7 +473,17 @@ index a48d0f5..e7fc656 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -107,6 +146,9 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -98,6 +137,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+ }
+ #[no_mangle]
+ pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
++/// A finger, 0 for the first one, and when that was, as `js_now` counts
++#[no_mangle]
++pub extern "C" fn finger(who: i32, a: i32, x: f32, y: f32, ms: f64) { let at = (ms * 1e6) as u64 + 1_000_000_000; if who == 0 { m().touch_at(a, x, y, at) } else { m().finger(who, a, x, y, at) } }
+ #[no_mangle]
+ pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
+ #[no_mangle]
+@@ -107,6 +149,9 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -452,7 +493,7 @@ index a48d0f5..e7fc656 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +163,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +166,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -472,10 +513,10 @@ index a48d0f5..e7fc656 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..e931034 100644
+index 3c12084..3afffbd 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
-@@ -2,11 +2,18 @@
+@@ -2,11 +2,17 @@
  // WebAssembly module is one running app. Starting another app throws the
  // instance away, with all its memory, and starts from nothing.
  'use strict';
@@ -490,13 +531,12 @@ index 3c12084..e931034 100644
 +// One turn comes, however many ask for it. Whoever has news does not work itself: what the page says would wait behind that, one piece of news for each turn.
 +let asked = false;
 +const soon = () => { if (!asked) { asked = true; chan.port2.postMessage(0); } };
-+// Where the finger is now. Where it was since the last turn, nobody needs to know: an app that is slow would follow it for seconds.
-+let finger = null;
-+const point = () => { const f = finger; finger = null; if (f && running) ex.touch(2, f.x, f.y); };
++// A finger goes to the device at once, with the moment when it was there: an app that is busy gets all of its way together, and still knows how fast it was.
++const tell = m => ex.finger(m.who || 0, m.a, m.x, m.y, m.at ? m.at - performance.timeOrigin : performance.now());
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -117,6 +124,19 @@ const env = {
+@@ -117,6 +123,19 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -516,15 +556,7 @@ index 3c12084..e931034 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -126,6 +146,7 @@ function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); }
- function loop() {
-   clearTimeout(timer); timer = 0;
-   if (!running) return;
-+  point();
-   const t = performance.now();
-   let d;
-   try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
-@@ -133,9 +154,9 @@ function loop() {
+@@ -133,9 +152,9 @@ function loop() {
    if (next !== null) { const n = next; next = null; save(); start(n); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
@@ -532,11 +564,11 @@ index 3c12084..e931034 100644
 +  if (d < 1) soon(); else timer = setTimeout(loop, Math.min(d, 1000));
  }
 -function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
-+function stop() { gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; finger = null; clearTimeout(timer); ex = null; mem = null; next = null; }
++function stop() { gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +185,9 @@ async function start(what) {
+@@ -164,6 +183,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -546,7 +578,7 @@ index 3c12084..e931034 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +195,7 @@ async function start(what) {
+@@ -171,6 +193,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -554,7 +586,7 @@ index 3c12084..e931034 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +215,27 @@ const on = {
+@@ -190,20 +213,27 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -582,7 +614,7 @@ index 3c12084..e931034 100644
 -  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
 -  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
 -  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
-+  touch(m) { if (!running) return; if (m.a === 2) finger = m; else { point(); ex.touch(m.a, m.x, m.y); } soon(); },
++  touch(m) { if (!running) return; tell(m); soon(); },
 +  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); soon(); } },
 +  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); soon(); } },
 +  text(m) { if (running) { ex.text(...put(m.s)); soon(); } },

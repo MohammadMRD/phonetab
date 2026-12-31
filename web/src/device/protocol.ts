@@ -52,7 +52,8 @@ export type ToDevice =
   | { t: 'wipe' }
   | { t: 'save' }
   | { t: 'sound' }
-  | { t: 'touch'; a: 0 | 1 | 2 | 3; x: number; y: number }
+  /** `at`: when, in ms since 1970. `who`: a further finger; without it, the first one */
+  | { t: 'touch'; a: 0 | 1 | 2 | 3; x: number; y: number; at?: number; who?: number }
   | { t: 'wheel'; x: number; y: number; dx: number; dy: number; notch: number }
   | { t: 'key'; a: 0 | 1; code: number; meta: number }
   | { t: 'text'; s: string }
@@ -105,6 +106,12 @@ export function wheelDrag(e: Pick<WheelEvent, 'deltaX' | 'deltaY' | 'deltaMode'>
   const k = [1, 33, 400][e.deltaMode] || 1
   const far = (d: number) => -Math.max(-120, Math.min(120, d * k)) * 1.4
   return { dx: far(e.deltaX), dy: far(e.deltaY), notch: +((Math.abs(e.deltaY) + Math.abs(e.deltaX)) * k >= 50) }
+}
+
+/** Two fingers that lie beside each other around a point, `apart` pixels each, but on the screen */
+export function pair(x: number, y: number, apart: number, width: number) {
+  const on = (v: number) => Math.max(1, Math.min(width - 1, v))
+  return [{ x: on(x - apart), y }, { x: on(x + apart), y }] as const
 }
 
 /** What a text field has to send so that the device holds `now` after it held `before`. */
