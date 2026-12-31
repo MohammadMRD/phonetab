@@ -714,7 +714,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..ead91cc 100644
+index a48d0f5..d4591d5 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -730,7 +730,7 @@ index a48d0f5..ead91cc 100644
  use tinydroid_core::gfx::geom::IRect;
  use tinydroid_core::machine::*;
  use tinydroid_core::vm::*;
-@@ -11,6 +16,16 @@ use tinydroid_core::vm::*;
+@@ -11,6 +16,18 @@ use tinydroid_core::vm::*;
  extern "C" {
      fn js_now() -> f64;
      fn js_wall() -> f64;
@@ -740,6 +740,8 @@ index a48d0f5..ead91cc 100644
 +    fn js_make(p: *const u8, n: usize) -> u32;
 +    /// Has the page a microphone to offer?
 +    fn js_mic() -> i32;
++    /// Does the browser know Bluetooth?
++    fn js_blue() -> i32;
 +    /// Does the browser multiply and add with one rounding?
 +    fn js_fused() -> i32;
 +    /// Is code to be translated?
@@ -747,7 +749,7 @@ index a48d0f5..ead91cc 100644
      fn js_log(prio: i32, p: *const u8, n: usize);
      fn js_random(p: *mut u8, n: usize);
      fn js_event(p: *const u8, n: usize);
-@@ -31,7 +46,7 @@ extern "C" {
+@@ -31,7 +48,7 @@ extern "C" {
  }
  fn log(p: i32, s: &str) { unsafe { js_log(p, s.as_ptr(), s.len()) } }
  
@@ -756,7 +758,7 @@ index a48d0f5..ead91cc 100644
  /// Linear memory minus what was never touched: parts of mapped files that
  /// nobody has read, the card table of address space without a heap, and
  /// stacks and buffers as far as nobody has written to them.
-@@ -42,10 +57,37 @@ impl Host for H {
+@@ -42,10 +59,37 @@ impl Host for H {
      fn turned(&mut self, w: i32, h: i32) { event(&format!("turned {w} {h}")) }
      fn listening(&self) -> bool { unsafe { SOUND } }
      fn audio(&mut self, pcm: &[i16]) { unsafe { js_audio(pcm.as_ptr(), pcm.len()) } }
@@ -794,7 +796,7 @@ index a48d0f5..ead91cc 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -55,6 +97,8 @@ static mut SOUND: bool = false;
+@@ -55,6 +99,8 @@ static mut SOUND: bool = false;
  pub extern "C" fn sound() { unsafe { SOUND = true } }
  static mut M: Option<Machine> = None;
  fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
@@ -803,7 +805,7 @@ index a48d0f5..ead91cc 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +120,24 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +122,25 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -823,6 +825,7 @@ index a48d0f5..ead91cc 100644
 +    c.props.push(("tinydroid.out".into(), "true".into()));
 +    // and it knows how the device is held, and can shake
 +    c.props.push(("tinydroid.moves".into(), "true".into()));
++    if js_blue() != 0 { c.props.push(("tinydroid.blue".into(), "true".into())); }
 +    if js_mic() != 0 { c.props.push(("tinydroid.mic".into(), "true".into())); }
      for l in apps { if let Some((p, i)) = l.rsplit_once(' ') { f.bind(p, i.parse().unwrap_or(0)); } }
 -    let mut x = match Machine::new(Box::new(H), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
@@ -830,7 +833,7 @@ index a48d0f5..ead91cc 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +152,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +155,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -840,7 +843,7 @@ index a48d0f5..ead91cc 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +164,63 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +167,66 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -856,6 +859,9 @@ index a48d0f5..ead91cc 100644
 +/// A controller for games: `on` with its name, `off`, `k` with 0 (down) or 1 and a key, or `m` with what its sticks say (tinydroid.Pad)
 +#[no_mangle]
 +pub unsafe extern "C" fn pad(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Pad;", "said(Ljava/lang/String;)V", &s) }
++/// News of Bluetooth devices (tinydroid.Blue)
++#[no_mangle]
++pub unsafe extern "C" fn blue(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Blue;", "said(Ljava/lang/String;)V", &s) }
 +/// What somebody has copied outside of the device and pastes now
 +#[no_mangle]
 +pub unsafe extern "C" fn clip(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Misc$Clip;", "arrive(Ljava/lang/String;)V", &s) }
@@ -904,7 +910,7 @@ index a48d0f5..ead91cc 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +235,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +241,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -924,7 +930,7 @@ index a48d0f5..ead91cc 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..46f9bb1 100644
+index 3c12084..2175858 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -971,13 +977,14 @@ index 3c12084..46f9bb1 100644
  async function loadApks() {
    if (!root) return;
    try { const d = await root.getDirectoryHandle('apk', { create: true }); for await (const [n, h] of d.entries()) { if (!n.endsWith('.apk')) continue; const f = await h.getFile(); apks.set('/data/app/' + n, napk); src[napk++] = { size: f.size, blob: f }; } } catch { }
-@@ -99,6 +120,14 @@ const env = {
+@@ -99,6 +120,15 @@ const env = {
      const e = str(p, n);
      if (e === 'home') next = ''; else if (e.startsWith('open ')) next = e.slice(5);
      else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
 +    if (e.startsWith('mic ')) hears = e === 'mic 1';
 +    if (e.startsWith('sense ')) moves = e === 'sense 1';
 +    // what apps copy and notify about is nobody's business but the user's: it does not go into the log
++    if (e.startsWith('blue ')) { post({ blue: e.slice(5) }); return; }
 +    if (e.startsWith('clip ')) { post({ clip: e.slice(5) }); return; }
 +    if (e.startsWith('note ')) { post({ note: e.slice(5).split('\n') }); return; }
 +    if (e.startsWith('unnote ')) { post({ unnote: e.slice(7) }); return; }
@@ -986,7 +993,7 @@ index 3c12084..46f9bb1 100644
      // the device was turned: the canvas follows with the next picture
      if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
      post({ event: e, at: performance.now() });
-@@ -117,6 +146,24 @@ const env = {
+@@ -117,6 +147,25 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -995,6 +1002,7 @@ index 3c12084..46f9bb1 100644
 +  // from the card to the card: the picture never comes into our memory
 +  js_gl_show: () => { if (turned) shape(...turned); ctx.drawImage(gpu.canvas, 0, 0); frames++; },
 +  js_gl_find: (p, n) => gpu.find(str(p, n)), js_gl_call: (k, i, f) => gpu.call(k, i, f),
++  js_blue: () => cfg.blue ? 1 : 0,
 +  js_mic: () => cfg.mic ? 1 : 0,
 +  js_quick: () => cfg.quick === false ? 0 : 1,
 +  js_fused: fused,
@@ -1011,7 +1019,7 @@ index 3c12084..46f9bb1 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -130,17 +177,19 @@ function loop() {
+@@ -130,17 +179,19 @@ function loop() {
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
    busy += performance.now() - t;
@@ -1033,7 +1041,7 @@ index 3c12084..46f9bb1 100644
  }, 1000);
  async function fetchPack(i, tell) {
    const s = src[i]; if (s) return s;
-@@ -164,6 +213,9 @@ async function start(what) {
+@@ -164,6 +215,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -1043,7 +1051,7 @@ index 3c12084..46f9bb1 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +223,8 @@ async function start(what) {
+@@ -171,6 +225,8 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -1052,7 +1060,7 @@ index 3c12084..46f9bb1 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +244,39 @@ const on = {
+@@ -190,20 +246,40 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -1095,6 +1103,7 @@ index 3c12084..46f9bb1 100644
 +  sense(m) { if (moves) { ex.sensed(...m.d); soon(); } },
 +  // a controller for games came, went, or somebody uses it; the next app gets to know it as well
 +  pad(m) { if (m.s.startsWith('on ')) pad = m.s.slice(3); else if (m.s === 'off') pad = ''; if (running) { ex.pad(...put(m.s)); soon(); } },
++  blue(m) { if (running) { ex.blue(...put(m.s)); soon(); } },
 +  clip(m) { if (running) { ex.clip(...put(m.s)); soon(); } },
 +  note(m) { if (running) { ex.note(...put(m.key)); soon(); } },
 +  // what the microphone hears: 48 kHz, one number for each moment; without `pcm` the page may not listen

@@ -1,0 +1,76 @@
+diff --git a/java/tinydroid/Ask.java b/java/tinydroid/Ask.java
+index 8fba1e2..ac17c78 100644
+--- a/java/tinydroid/Ask.java
++++ b/java/tinydroid/Ask.java
+@@ -74,7 +74,7 @@ public final class Ask extends Activity {
+     /** What somebody has to be asked about; a group that the app has already grows without a question. */
+     static ArrayList<Group> open(String[] names) {
+         ArrayList<Group> l = new ArrayList<>();
+-        if (names != null) for (Group g : GROUPS) if ((!g.name.equals("LOCATION") || Places.known()) && (!g.name.equals("MICROPHONE") || Sys.hears())) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
++        if (names != null) for (Group g : GROUPS) if ((!g.name.equals("LOCATION") || Places.known() || Blue.wants()) && (!g.name.equals("MICROPHONE") || Sys.hears())) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
+         return l;
+     }
+     static boolean explain(String perm) { for (Group g : GROUPS) if (g.of(perm)) return !Pm.granted.contains(perm) && g.refused() == 1; return false; }
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index a569310..64e85f0 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -252,17 +252,19 @@ public abstract class Pm extends IPackageManager.Stub {
+     public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
++    private static final String[] BLUE = { "android.hardware.bluetooth", "android.hardware.bluetooth_le" };
+     private static final String[] MOTION = { "android.hardware.sensor.accelerometer", "android.hardware.sensor.gyroscope", "android.hardware.sensor.compass", "android.hardware.gamepad" };
+     private static boolean moves() { return android.os.SystemProperties.getBoolean("tinydroid.moves", false); }
+     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
+     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
+-    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(MOTION).contains(f) && moves() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
++    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(MOTION).contains(f) && moves() || Arrays.asList(BLUE).contains(f) && Blue.able() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+     public ParceledListSlice getSystemAvailableFeatures() {
+         ArrayList<FeatureInfo> l = new ArrayList<>();
+         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
+         if (phone()) Collections.addAll(n, PHONE);
+         if (Sys.hears()) n.add(PackageManager.FEATURE_MICROPHONE);
+         if (moves()) Collections.addAll(n, MOTION);
++        if (Blue.able()) Collections.addAll(n, BLUE);
+         if (Places.known()) Collections.addAll(n, Places.FEATURES);
+         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
+         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
+diff --git a/java/tinydroid/Services.java b/java/tinydroid/Services.java
+index 4aa9055..1c41929 100644
+--- a/java/tinydroid/Services.java
++++ b/java/tinydroid/Services.java
+@@ -99,6 +99,7 @@ public final class Services {
+             case "usagestats": return Sys.implement(Small.Usage.class);
+             case "autofill": return Sys.implement(Small.Fill.class);
+             case "restrictions": return Sys.implement(Small.Rules.class);
++            case "bluetooth_manager": return Blue.able() ? Sys.implement(Blue.Manager.class) : null;
+             case "vibrator": return Sys.implement(Small.Shake.class);
+             case "launcherapps": return Sys.implement(Pm.Starters.class);
+             case "print": return Sys.implement(Paper.Manager.class);
+diff --git a/java/tinydroid/Settings.java b/java/tinydroid/Settings.java
+index 915b945..6f70d70 100644
+--- a/java/tinydroid/Settings.java
++++ b/java/tinydroid/Settings.java
+@@ -44,7 +44,7 @@ public abstract class Settings extends Binder implements IContentProvider {
+     }
+     synchronized String get(String table, String k) {
+         // is the location switched on, and how? Many apps look here
+-        if (table.equals("secure") && k.equals("location_mode")) return Places.known() ? "3" : "0";
++        if (table.equals("secure") && k.equals("location_mode")) return Places.known() || Blue.wants() ? "3" : "0";
+         if (table.equals("secure") && k.equals("location_providers_allowed")) return Places.known() ? "gps,network" : "";
+         return v.get(table + "/" + k); }
+     void put(String table, String k, String x) {
+diff --git a/java/tinydroid/Sys.java b/java/tinydroid/Sys.java
+index f9b9600..cb5dcf7 100644
+--- a/java/tinydroid/Sys.java
++++ b/java/tinydroid/Sys.java
+@@ -12,6 +12,8 @@ public final class Sys {
+     public static native void trim();
+     /** Has the host a microphone for us? */
+     static boolean hears() { return android.os.SystemProperties.getBoolean("tinydroid.mic", false); }
++    /** All numbers of the kind 0000180d-0000-1000-8000-00805f9b34fb in the code of the app: what it may want from a Bluetooth device */
++    static native String[] uuids();
+     /** Who records right now: number, session, source, speed, channels, and 1 if he hears nothing, for each */
+     static native int[] recorders();
+     /** Deliver an event to the window behind a channel, in this process, on this thread. */

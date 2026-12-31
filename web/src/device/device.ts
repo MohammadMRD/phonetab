@@ -2,6 +2,7 @@ import { toast } from 'sonner'
 import { appId, megabytesOfDownload } from '@/lib/format'
 import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
+import { Blue, hasBluetooth, type Want } from './blue'
 import { follow } from './motion'
 import { followPad, rumble } from './pad'
 import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice, isApp } from './protocol'
@@ -34,6 +35,8 @@ export interface DeviceState {
   listening: boolean
   /** an app wants to know how the device moves */
   sensing: boolean
+  /** an app looks for Bluetooth devices, and for which */
+  seeking: Want[] | null
   /** crashes and stops in the log that nobody has looked at yet */
   unseen: number
 }
@@ -64,7 +67,7 @@ const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
   phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
-  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, unseen: 0,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, seeking: null, unseen: 0,
 })
 
 export const deviceState = createStore<DeviceState>(blank())
@@ -125,6 +128,7 @@ export class Device {
   private gain: GainNode | null = null
   private heard = 0
   private volume = 1
+  private readonly blue = new Blue(s => this.send({ t: 'blue', s }), seeking => deviceState.patch({ seeking }))
   private still: (() => void) | null = null
   private readonly notes = new Map<string, Notification>()
   private recorder: MediaRecorder | null = null
@@ -172,7 +176,7 @@ export class Device {
       {
         t: 'init', canvas: screen, dpi: options.dpi, wasm: RUNTIME + 'tinydroid.wasm',
         packs: list.packs.map(p => ({ url: RUNTIME + p.file, size: p.size })),
-        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, mic: !!navigator.mediaDevices?.getUserMedia, ...(open ? { open } : {}),
+        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, mic: !!navigator.mediaDevices?.getUserMedia, blue: hasBluetooth(), ...(open ? { open } : {}),
       },
       [screen],
     )
@@ -182,6 +186,7 @@ export class Device {
     this.stopRecording()
     void this.listenFor(false)
     this.moveFor(false)
+    this.blue.end()
     this.ending.abort()
     this.worker.terminate()
     void this.audio?.close()
@@ -211,7 +216,8 @@ export class Device {
     } else if (d.starting !== undefined) {
       this.setWriting(false)
       this.forgetNotes()
-      deviceState.set(s => ({ ...s, phase: 'starting', app: d.starting!, drawn: false, since: performance.now(), progress: null, problem: '' }))
+      this.blue.end()
+      deviceState.set(s => ({ ...s, seeking: null, phase: 'starting', app: d.starting!, drawn: false, since: performance.now(), progress: null, problem: '' }))
     } else if (d.taken) deviceState.patch({ phase: 'taken', progress: null })
     else if (d.booted !== undefined) {
       if (d.booted) this.fail('The device does not start.', `code ${d.booted}`)
@@ -224,6 +230,7 @@ export class Device {
       log(`installing ${d.added}`)
       deviceState.set(s => ({ ...s, installed: s.installed.includes(d.added!) ? s.installed : [...s.installed, d.added!] }))
     } else if (d.installed) deviceState.patch({ installed: d.installed })
+    else if (d.blue) void this.blue.order(d.blue)
     else if (d.clip !== undefined) this.copied(d.clip)
     else if (d.note) this.notify(d.note)
     else if (d.unnote !== undefined) this.notes.get(d.unnote)?.close()
@@ -276,6 +283,23 @@ export class Device {
     this.still?.()
     this.still = on ? follow(d => this.send({ t: 'sense', d })) : null
     deviceState.patch({ sensing: on })
+  }
+
+  async chooseBluetooth() {
+    try {
+      await this.blue.choose(deviceState.get().seeking ?? [])
+      deviceState.patch({ seeking: null })
+    } catch (e) {
+      // closing the browser's list is an answer as well
+      if (!(e instanceof DOMException) || e.name !== 'NotFoundError') toast.error('Bluetooth does not work here', { description: String(e instanceof Error ? e.message : e) })
+    }
+    this.focus()
+  }
+
+  chooseNoBluetooth() {
+    this.blue.refuse()
+    deviceState.patch({ seeking: null })
+    this.focus()
   }
 
   /** A phone shakes, or a controller. On a computer without one it is to be seen. */

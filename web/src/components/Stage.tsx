@@ -13,6 +13,7 @@ import { SCREENS, settings } from '@/lib/settings'
 import { useStore } from '@/lib/store'
 import { cn } from '@/lib/utils'
 import { AppIcon } from './panels/Apps'
+import { Seek } from './Seek'
 import { Tilt } from './Tilt'
 
 const BEZEL = 10, KEYS = 44, GUTTER = 30, PLATE = 76, LINE = 28, MARGIN = 24
@@ -247,6 +248,7 @@ export function Stage({ glass }: { glass: RefObject<HTMLDivElement | null> }) {
       <Toolbar stage={stage} />
       <div ref={stage} className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-stage">
         <Tilt />
+        <Seek />
         <div className="relative" style={{ paddingLeft: gutter, paddingRight: gutter, paddingTop: gutter }}>
           {gutter > 0 && (
             <>

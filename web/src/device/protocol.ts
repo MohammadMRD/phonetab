@@ -41,6 +41,8 @@ export type ToDevice =
       quick: boolean
       /** whether there could be a microphone for apps */
       mic: boolean
+      /** whether the browser knows Bluetooth */
+      blue: boolean
       /** address of the relay that connections go through; null: there is no network */
       relay: string | null
       open?: string
@@ -61,6 +63,8 @@ export type ToDevice =
   | { t: 'sense'; d: number[] }
   /** a controller: `on` with its name, `off`, `k` with a key, `m` with its sticks */
   | { t: 'pad'; s: string }
+  /** news of Bluetooth devices, as JSON */
+  | { t: 'blue'; s: string }
   | { t: 'wipe' }
   | { t: 'save' }
   | { t: 'sound' }
@@ -92,6 +96,8 @@ export interface FromDevice {
   installed?: string[]
   /** text that an app has copied */
   clip?: string
+  /** what an app wants of Bluetooth devices, as JSON */
+  blue?: string
   /** a notification: its key, title and text */
   note?: [string, string, string]
   /** the key of one that is gone */

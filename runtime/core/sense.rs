@@ -133,6 +133,21 @@ pub fn register(n: &mut Nats) {
         vm.drop_global(g);
         Ok(1)
     });
+    n.class("Ltinydroid/Sys;");
+    n.n("uuids", |vm, _| {
+        let mut l: Vec<String> = vec![];
+        // the framework has loader 0
+        for d in vm.dexes.iter().filter(|d| d.loader != 0) {
+            for i in 0..crate::dex::rd32(d.data, 0x38) {
+                let (s, n) = d.string(i);
+                if n == 36 && s.len() == 36 && s.iter().enumerate().all(|(i, c)| if matches!(i, 8 | 13 | 18 | 23) { *c == b'-' } else { c.is_ascii_hexdigit() }) { l.push(String::from_utf8_lossy(s).to_lowercase()); }
+            }
+        }
+        l.sort();
+        l.dedup();
+        l.truncate(400);
+        Ok(vm.arr_strs(&l) as u64)
+    });
     n.class("Landroid/hardware/SystemSensorManager$BaseEventQueue;");
     // manager, weak queue, message queue, package, mode, other package. It belongs to the looper of the message queue, which need not be that of this thread
     n.n("nativeInitBaseEventQueue", |vm, a| { let looper = vm.get_field(a.r(3), "mPtr") as u32; let weak = vm.global(a.r(2)); Ok(open(vm, Ear::Java { weak, looper })) });

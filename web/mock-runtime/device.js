@@ -83,6 +83,7 @@ const on = {
   clip() { },
   sense() { },
   pad() { },
+  blue() { },
   note() { },
   place() { },
   heard() { },

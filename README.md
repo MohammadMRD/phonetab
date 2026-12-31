@@ -38,6 +38,7 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 | **Speak** | Apps can hear the microphone. The app asks first, then the browser does, and the page shows when it is on. |
 | **Tilt and shake it** | Apps feel how the device is held: a phone's browser says how the phone moves, and on a computer a small pad tilts it as long as an app wants to know. When an app vibrates, the phone does, or your controller, or the picture shakes. |
 | **Play with a controller** | A controller that your browser knows, of an Xbox or a PlayStation for example, is one for apps. |
+| **Connect Bluetooth devices** | In Chrome and Edge, with devices of Bluetooth Low Energy such as belts, scales and lamps. When an app looks for one, you choose it in a list of the browser. |
 | **Make it yours** | Light and dark, three sizes of screen, sound, and a link that starts with an app: `?app=calculator`. |
 
 ![The same workspace in the dark, with an app in front and the figures of the device](docs/workspace-dark.png)
@@ -50,6 +51,7 @@ Read this before you expect a phone.
 - **It is slower than a phone.** Code that runs often is translated into WebAssembly, but everything shares one processor, where a phone has eight. A first start of a large app can take half a minute.
 - **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
 - No camera. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
+- Bluetooth: no headphones, keyboards or other devices of classic Bluetooth, and a device opens only those of its services that are in the standard, widely used, or named in the code of the app. It was tried with a simulated device only.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
 - One device at a time. A second tab waits until the first is closed.
 - The clock of the device shows UTC, whatever the time zone of the computer is.
