@@ -282,6 +282,11 @@ export class Device {
     this.send({ t: 'add', files })
   }
 
+  /** Tell apps that may know it where the device is. */
+  locate(at: [number, number, number] | null) {
+    this.send({ t: 'place', at })
+  }
+
   wipe() {
     this.send({ t: 'wipe' })
   }

@@ -29,3 +29,9 @@ export function scaleTop(values: number[], steps: number[]) {
   const max = Math.max(0, ...values)
   return steps.find(s => s >= max) ?? steps[steps.length - 1]
 }
+
+/** Latitude and longitude as maps give them to copy, "35.6892, 51.3890"; null if they are none */
+export function parseSpot(text: string): [number, number] | null {
+  const m = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(text)
+  return m && Math.abs(+m[1]) <= 90 && Math.abs(+m[2]) <= 180 ? [+m[1], +m[2]] : null
+}

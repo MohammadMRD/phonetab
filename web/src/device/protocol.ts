@@ -47,6 +47,8 @@ export type ToDevice =
   | { t: 'add'; file: File }
   | { t: 'add'; files: File[] }
   | { t: 'remove'; paths: string[] }
+  /** latitude, longitude, and how many metres that may be off */
+  | { t: 'place'; at: [number, number, number] | null }
   | { t: 'wipe' }
   | { t: 'save' }
   | { t: 'sound' }

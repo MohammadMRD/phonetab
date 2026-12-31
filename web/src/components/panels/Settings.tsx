@@ -10,6 +10,7 @@ import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { deviceState, MICROG } from '@/device/device'
 import { current, restart } from '@/device/session'
+import { parseSpot } from '@/lib/format'
 import { LOG_LEVELS, SCREENS, settings, type ScreenId, type Settings } from '@/lib/settings'
 import { useStore } from '@/lib/store'
 import { Section } from '../Panel'
@@ -89,6 +90,24 @@ export function SettingsPanel() {
               </div>
             </Row>
           </form>
+        )}
+      </Section>
+
+      <Section title="Location">
+        <Row label="Apps are told" hint="Only apps that you allow to know it hear anything.">
+          <Select value={s.place} onValueChange={v => settings.patch({ place: v as Settings['place'] })}>
+            <SelectTrigger size="sm" aria-label="Location" className="w-[168px]"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="off">Nothing</SelectItem>
+              <SelectItem value="here">Where you are</SelectItem>
+              <SelectItem value="spot">A place you type</SelectItem>
+            </SelectContent>
+          </Select>
+        </Row>
+        {s.place === 'spot' && (
+          <Row label="Place" hint={s.spot && !parseSpot(s.spot) ? 'This is no latitude and longitude, such as 48.8584, 2.2945' : 'Latitude and longitude, as maps let you copy them'} htmlFor="spot">
+            <Input id="spot" value={s.spot} onChange={e => settings.patch({ spot: e.target.value })} aria-invalid={!!s.spot && !parseSpot(s.spot)} placeholder="48.8584, 2.2945" className="h-7 w-[168px]" />
+          </Row>
         )}
       </Section>
 

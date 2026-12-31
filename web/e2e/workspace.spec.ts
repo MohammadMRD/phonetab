@@ -126,3 +126,14 @@ test('says so when microG is not there', async ({ page }) => {
   await expect(page.getByText('microG could not be loaded')).toBeVisible()
   await expect(page.getByRole('switch', { name: /microG/ })).not.toBeChecked()
 })
+
+test('takes a place for apps, and says when it is none', async ({ page }) => {
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  await page.getByRole('combobox', { name: 'Location' }).click()
+  await page.getByRole('option', { name: 'A place you type' }).click()
+  const place = page.getByRole('textbox', { name: 'Place' })
+  await place.fill('somewhere')
+  await expect(page.getByText('This is no latitude and longitude')).toBeVisible()
+  await place.fill('48.8584, 2.2945')
+  await expect(page.getByText('This is no latitude and longitude')).toBeHidden()
+})

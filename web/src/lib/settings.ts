@@ -29,6 +29,10 @@ export interface Settings {
   network: boolean
   /** address of a relay elsewhere; empty: the one beside this page */
   relay: string
+  /** where apps are told that the device is, if they may know it: nowhere, where the browser says, or at `spot` */
+  place: 'off' | 'here' | 'spot'
+  /** latitude and longitude, as somebody has typed them */
+  spot: string
   panel: PanelId | null
 }
 export type PanelId = 'apps' | 'logs' | 'performance' | 'settings' | 'about'
@@ -43,5 +47,7 @@ export const settings = createSavedStore<Settings>('phonetab.settings', {
   graphics: true,
   network: true,
   relay: '',
+  place: 'off',
+  spot: '',
   panel: 'apps',
 })

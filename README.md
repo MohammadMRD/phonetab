@@ -31,6 +31,7 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 | **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
 | **Take pictures** | Save the screen as a PNG, copy it to the clipboard, or record it as a video. |
 | **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |
+| **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
 | **Make it yours** | Light and dark, three sizes of screen, sound, and a link that starts with an app: `?app=calculator`. |
 
 ![The same workspace in the dark, with an app in front and the figures of the device](docs/workspace-dark.png)
@@ -106,7 +107,7 @@ The relay in `make run` and `make dev` serves its own page and nobody else's, an
 
 ## Changing the runtime
 
-**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates the code of apps, `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG needs. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates the code of apps, `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG and the location need. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 

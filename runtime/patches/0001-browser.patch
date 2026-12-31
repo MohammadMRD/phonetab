@@ -216,7 +216,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..65b7b25 100644
+index a48d0f5..103403e 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -306,8 +306,18 @@ index a48d0f5..65b7b25 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
+@@ -107,6 +146,9 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+ /// What an input method is working on
+ #[no_mangle]
+ pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
++/// Where the device is, for apps that may know it (tinydroid.Places): latitude, longitude and metres that it may be off; nothing: nobody knows
++#[no_mangle]
++pub unsafe extern "C" fn place(p: *mut u8, n: usize) { let s = text_arg(p, n); let l = &mut m().vm.props; l.retain(|x| x.0 != "tinydroid.place"); if !s.is_empty() { l.push(("tinydroid.place".into(), s)); } }
+ /// Write everything that would be lost to the store.
+ #[no_mangle]
+ pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..d061ecc 100644
+index 3c12084..e9fea3c 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,9 +2,10 @@
@@ -318,7 +328,7 @@ index 3c12084..d061ecc 100644
  const APK = 100, STORE = 1000;   // sources below 100 are packs, then the user's APKs, then the store
  const src = {}, sync = new FileReaderSync(), dec = new TextDecoder(), enc = new TextEncoder();
 -let heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
-+let gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
++let spot = '', gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
  const chan = new MessageChannel();
  chan.port1.onmessage = () => loop();
  const post = (m, t) => postMessage(m, t || []);
@@ -360,7 +370,15 @@ index 3c12084..d061ecc 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -190,13 +206,18 @@ const on = {
+@@ -171,6 +187,7 @@ async function start(what) {
+   if (r) { stop(); return; }
+   if (cfg.trace) ex.trace(cfg.trace);
+   if (heard) ex.sound();
++  if (spot) ex.place(...put(spot));
+   running = true; saved = performance.now(); loop();
+   setTimeout(() => { s0.buf = null; }, 4000);
+ }
+@@ -190,13 +207,18 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -384,3 +402,12 @@ index 3c12084..d061ecc 100644
    },
    async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
    touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
+@@ -204,6 +226,8 @@ const on = {
+   key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
+   text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
+   compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
++  // where the device is: latitude, longitude, metres that it may be off; null: nobody knows
++  place(m) { spot = m.at ? m.at.join(' ') : ''; if (running) ex.place(...put(spot)); },
+   save() { if (running) save(); },
+   sound() { heard = true; if (running) ex.sound(); },
+ };
