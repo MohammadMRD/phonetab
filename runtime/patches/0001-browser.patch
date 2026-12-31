@@ -317,10 +317,10 @@ index a48d0f5..103403e 100644
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..e9fea3c 100644
+index 3c12084..c07d1f0 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
-@@ -2,9 +2,10 @@
+@@ -2,11 +2,18 @@
  // WebAssembly module is one running app. Starting another app throws the
  // instance away, with all its memory, and starts from nothing.
  'use strict';
@@ -330,9 +330,18 @@ index 3c12084..e9fea3c 100644
 -let heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
 +let spot = '', gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
  const chan = new MessageChannel();
- chan.port1.onmessage = () => loop();
+-chan.port1.onmessage = () => loop();
++chan.port1.onmessage = () => { asked = false; loop(); };
++// One turn comes, however many ask for it. Whoever has news does not work itself: what the page says would wait behind that, one piece of news for each turn.
++let asked = false;
++const soon = () => { if (!asked) { asked = true; chan.port2.postMessage(0); } };
++// Where the finger is now. Where it was since the last turn, nobody needs to know: an app that is slow would follow it for seconds.
++let finger = null;
++const point = () => { const f = finger; finger = null; if (f && running) ex.touch(2, f.x, f.y); };
  const post = (m, t) => postMessage(m, t || []);
-@@ -117,6 +118,18 @@ const env = {
+ const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
+ const str = (p, n) => dec.decode(bytes(p, n).slice());
+@@ -117,6 +124,18 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -351,26 +360,37 @@ index 3c12084..e9fea3c 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -135,7 +148,7 @@ function loop() {
+@@ -126,6 +145,7 @@ function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); }
+ function loop() {
+   clearTimeout(timer); timer = 0;
+   if (!running) return;
++  point();
+   const t = performance.now();
+   let d;
+   try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
+@@ -133,9 +153,9 @@ function loop() {
+   if (next !== null) { const n = next; next = null; save(); start(n); return; }
+   if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
-   if (d < 1) chan.port2.postMessage(0); else timer = setTimeout(loop, Math.min(d, 1000));
+-  if (d < 1) chan.port2.postMessage(0); else timer = setTimeout(loop, Math.min(d, 1000));
++  if (d < 1) soon(); else timer = setTimeout(loop, Math.min(d, 1000));
  }
 -function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
-+function stop() { gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
++function stop() { gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; finger = null; clearTimeout(timer); ex = null; mem = null; next = null; }
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +177,9 @@ async function start(what) {
+@@ -164,6 +184,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
-+  if (cfg.relay) net = openNet({ url: cfg.relay, bytes, ring: () => { if (running) chan.port2.postMessage(0); } });
++  if (cfg.relay) net = openNet({ url: cfg.relay, bytes, ring: () => { if (running) soon(); } });
 +  // pages go out like the apps do, so without a network there are none
-+  if (cfg.relay) web = openWeb({ url: new URL('../browser', location.href).href, bytes, ring: () => { if (running) chan.port2.postMessage(0); } });
++  if (cfg.relay) web = openWeb({ url: new URL('../browser', location.href).href, bytes, ring: () => { if (running) soon(); } });
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +187,7 @@ async function start(what) {
+@@ -171,6 +194,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -378,7 +398,7 @@ index 3c12084..e9fea3c 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,13 +207,18 @@ const on = {
+@@ -190,20 +214,27 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -401,11 +421,16 @@ index 3c12084..e9fea3c 100644
 -    keepApk(p, m.file);
    },
    async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
-   touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
-@@ -204,6 +226,8 @@ const on = {
-   key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
-   text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
-   compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
+-  touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
+-  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); loop(); } },
+-  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
+-  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
+-  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
++  touch(m) { if (!running) return; if (m.a === 2) finger = m; else { point(); ex.touch(m.a, m.x, m.y); } soon(); },
++  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); soon(); } },
++  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); soon(); } },
++  text(m) { if (running) { ex.text(...put(m.s)); soon(); } },
++  compose(m) { if (running) { ex.compose(...put(m.s)); soon(); } },
 +  // where the device is: latitude, longitude, metres that it may be off; null: nobody knows
 +  place(m) { spot = m.at ? m.at.join(' ') : ''; if (running) ex.place(...put(spot)); },
    save() { if (running) save(); },
