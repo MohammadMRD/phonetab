@@ -7,9 +7,9 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2747FF)](LICENSE)
 [![Runtime: Tinydroid, noncommercial](https://img.shields.io/badge/runtime-Tinydroid%20%C2%B7%20noncommercial-2747FF)](NOTICE.md)
 
-Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop an `.apk` on it. The device runs on your own computer as WebAssembly: nothing is installed, no file is uploaded, and there is no server behind it.
+Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop an `.apk` on it. The device runs on your own computer as WebAssembly: nothing is installed and no file is uploaded.
 
-PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part and is used unchanged. PhoneTab builds it, and gives it a page to live in.
+PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds two things to its browser version: the Java and Kotlin code of apps is translated into WebAssembly while it runs, the graphics card draws what apps draw with OpenGL, apps can use the network, and web pages inside of apps work where Chrome is at hand.
 
 ![The workspace: the list of apps, the home screen of Android 11 in the device, and its measures](docs/workspace-light.png)
 
@@ -30,10 +30,11 @@ PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid),
 
 Read this before you expect a phone.
 
-- **Apps have no network.** A web page cannot give them one.
-- **It is slow.** All code is interpreted. Small apps are fine; large apps and games are much slower than on a phone, and a first start can take half a minute.
-- No web pages inside of apps, no camera, no microphone.
-- No services of Google and no Play Store. Apps that need an account with Google do not get far.
+- **The network needs a relay.** A web page cannot open connections, so something has to do it for the apps. `make run` and `make dev` have a relay built in. A copy of the page on a plain web host has none, and apps are offline there ([more](#the-network)).
+- **It is slower than a phone.** Code that runs often is translated into WebAssembly; native code (C and C++) is still interpreted, so apps that compute much in it are slow. A first start of a large app can take half a minute.
+- **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
+- No camera, no microphone.
+- **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
 - Only single `.apk` files, not `.xapk`, `.apks` or `.apkm`.
 - One device at a time. A second tab waits until the first is closed.
 - The clock of the device shows UTC, whatever the time zone of the computer is.
@@ -56,6 +57,8 @@ The page needs a current Chrome, Edge, Firefox or Safari, and has to come from `
 ```
 .github/workflows/build.yml   builds the runtime from a pinned Tinydroid commit   ->  artifact "phonetab-web"
 scripts/fetch.sh              downloads that artifact                             ->  dist/
+runtime/                      what PhoneTab changes in Tinydroid
+scripts/build.sh              builds the program with these changes in Docker     ->  dist/
 web/                          the page: React, TypeScript, Tailwind, shadcn/ui    ->  web/dist/
                               with the runtime copied in                          ->  web/dist/runtime/
 ```
@@ -80,7 +83,21 @@ web/                          the page: React, TypeScript, Tailwind, shadcn/ui  
 
 The tests run against the stand-in, so they need neither the runtime nor a build of Tinydroid. [CONTRIBUTING.md](CONTRIBUTING.md) has the rest.
 
+## The network
+
+Each connection of an app is a WebSocket to a relay, which opens the real one. What an app encrypts stays encrypted up to the server that it talks to; the relay sees names of servers and amounts of data. It carries TCP only.
+
+The relay in `make run` and `make dev` serves its own page and nobody else's, and does not let apps reach your computer or your local network. `RELAY_LAN=1 make run` allows that. A page that lies elsewhere needs a relay of its own: see [Putting it online](#putting-it-online).
+
+**Web pages inside of apps** are shown by the Chrome, Chromium or Edge of the computer that runs `make run` ([web/browser.ts](web/browser.ts)). It runs without a window, with a folder of its own for each app and never with your profile, and only for a page opened on the same computer. Pages in the files of an app (`file:`) and uploads are not possible yet. `PHONETAB_BROWSER=/path/to/it` names another browser, and an empty one turns this off.
+
+## microG
+
+`make microg` puts it into `dist/`, and `make build` takes it into the page, where nobody loads it before the switch is on. Tinydroid itself does not pretend to be Google. With microG installed, apps are told Google's signature for its two packages, because they accept nothing else. Tinydroid reads certificates without checking the signature itself, so an APK that is made to look like microG would be believed: take it only from here or from its makers. When an app asks for push messages, microG registers the device with Google, without an account.
+
 ## Changing the runtime
+
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates the code of apps, `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG needs. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 
@@ -93,12 +110,28 @@ The tests run against the stand-in, so they need neither the runtime nor a build
 
 ## Putting it online
 
-[pages.yml](.github/workflows/pages.yml) publishes the page with the runtime on GitHub Pages. It does nothing until you turn it on:
+There are two ways, and the difference is the network.
 
-    gh variable set DEPLOY_PAGES --body true
-    gh api -X POST repos/{owner}/{repo}/pages -f build_type=workflow
+| | GitHub Pages, or any plain web host | With the server part |
+|---|---|---|
+| Android and apps | yes | yes |
+| Graphics card | yes | yes |
+| Apps use the network | no | yes, through the relay |
+| Web pages inside of apps | no | only on the computer that runs `make run` |
 
-What goes online then contains Tinydroid and parts of Android. Read the next section first.
+**GitHub Pages.** This builds the page with the runtime in `dist/` on your computer and puts it on the branch `gh-pages`:
+
+    make publish
+
+The first time, tell GitHub to serve that branch: `gh api -X POST repos/{owner}/{repo}/pages -f 'source[branch]=gh-pages' -f 'source[path]=/'`
+
+**With the network.** For yourself, `make run` has everything. For a page on the web, run the relay on a server of your own (Node 22, `npm ci` in `web/`), behind something that speaks `https`, such as Caddy or nginx, and pass on WebSockets:
+
+    RELAY_ORIGINS=https://you.github.io PORT=8081 node web/relay.ts
+
+Then enter `wss://relay.your-server.example/relay` in the page under Settings, Network. The relay has no accounts and no limits. It looks at which page a visitor comes from, but a program can lie about that, so keep it to people you trust: behind a login, a VPN or a firewall. Hosts such as Vercel do not allow proxies, and a relay is one.
+
+What goes online contains Tinydroid and parts of Android. Read the next section first.
 
 ## Licences
 

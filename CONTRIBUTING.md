@@ -6,7 +6,7 @@ Thank you for looking into PhoneTab. This page says where a change belongs and h
 
 | What you saw | Where it goes |
 |---|---|
-| An app does not start, draws wrongly or is slow | [Tinydroid](https://github.com/zhinea/tinydroid/issues). PhoneTab uses it unchanged and cannot repair an app. Try the app on Tinydroid's own page first if you can. |
+| An app does not start, draws wrongly or is slow | [Tinydroid](https://github.com/zhinea/tinydroid/issues). PhoneTab changes how it runs the code of apps, draws OpenGL and reaches the network (`runtime/`). If the app works with `?interpret` behind the address, or with these switched off in the settings, the problem belongs here. |
 | The page around the device: panels, keys, pictures, the log, settings | Here. |
 | The build of the runtime or the list of included apps | Here: [build.yml](.github/workflows/build.yml), [apps.txt](apps.txt). |
 
