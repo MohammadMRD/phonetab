@@ -9,7 +9,14 @@
 
 Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop an `.apk` on it. The device runs on your own computer as WebAssembly: nothing is installed and no file is uploaded.
 
-PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds two things to its browser version: the Java and Kotlin code of apps is translated into WebAssembly while it runs, the graphics card draws what apps draw with OpenGL, apps can use the network, and web pages inside of apps work where Chrome is at hand.
+PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds to its browser version:
+
+- **Speed.** The Java and Kotlin code of apps is translated into WebAssembly while it runs, and the graphics card draws what apps draw with OpenGL. The included 2048 went from 8 to 60 frames a second on an M1 Pro.
+- **The network**, through a small relay.
+- **Web pages inside of apps**, shown by the Chrome of your computer.
+- **microG** as a switch, for apps that ask for Google Play Services.
+
+The last three have conditions: see [what does not work](#what-does-not-work).
 
 ![The workspace: the list of apps, the home screen of Android 11 in the device, and its measures](docs/workspace-light.png)
 
@@ -44,7 +51,7 @@ Which apps work is a question for Tinydroid: its [list of tried apps](https://gi
 
 ## Quick start
 
-You need Node 22, `make`, and the [GitHub CLI](https://cli.github.com), logged in with access to this repository.
+You need Node 22, `make`, and the [GitHub CLI](https://cli.github.com), logged in with any account: GitHub hands out builds only to those who are.
 
     make run
 
@@ -63,7 +70,7 @@ web/                          the page: React, TypeScript, Tailwind, shadcn/ui  
                               with the runtime copied in                          ->  web/dist/runtime/
 ```
 
-**The runtime.** [build.yml](.github/workflows/build.yml) checks out Tinydroid at a pinned commit and follows its own build instructions: the system image is made out of Google's public Android 11 package, the apps in [apps.txt](apps.txt) are fetched from F-Droid and checked against their checksums, and the program is compiled to WebAssembly. Tinydroid builds only on Linux, which is why this happens in GitHub Actions. None of the result is stored in this repository.
+**The runtime.** [build.yml](.github/workflows/build.yml) checks out Tinydroid at a pinned commit and follows its own build instructions: the system image is made out of Google's public Android 11 package, the apps in [apps.txt](apps.txt) are fetched from F-Droid and checked against their checksums, and the program is compiled to WebAssembly. The packs with Android can only be built on Linux, which is why this happens in GitHub Actions. None of the result is stored in this repository.
 
 **The page.** Tinydroid's device runs in a web worker and talks in messages: touches and keys go in; pictures, sound, a log and figures come out. [web/src/device/](web/src/device) speaks that protocol and nothing else touches it. The rest is an ordinary React app.
 
