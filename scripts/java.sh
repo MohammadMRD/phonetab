@@ -1,5 +1,5 @@
 #!/bin/sh
-# java.sh <Tinydroid's source tree>: build Tinydroid's Java part with the changes in runtime/java/ and put it into the packs in dist/ (DIST names another folder).
+# java.sh <Tinydroid's source tree>: build Tinydroid's Java part and home screen with the changes in runtime/java/ and put it into the packs in dist/ (DIST names another folder).
 # The build workflow makes the packs with Google's SDK for Android 11. This does without: the classes to compile against are taken out of the packs themselves.
 # Needs javac, python3 and Android's build tools (BT) with a platform's android.jar (LIB), which only the public classes are looked up in.
 set -eu
@@ -38,6 +38,9 @@ P
 python3 -I tools/dev/dexstub.py "$t/fwstubs.jar" "$t"/img/system/framework/classes*.dex
 STUBS=$t/fwstubs.jar bash java/build.sh "$t/tinydroid.dex"
 python3 -I tools/arrange.py "$t/tinydroid.dex"
+# the home screen is an app of its own (its script asks for GNU's realpath, which a Mac does not have)
+mkdir "$t/bin"; printf '#!/bin/sh\necho "$2"\n' > "$t/bin/realpath"; chmod +x "$t/bin/realpath"
+PATH=$t/bin:$PATH RELEASE=1 PF=$LIB KEY=$t/key bash tests/apk.sh apps/home "$t/img/system/app/home.apk" "$t/tinydroid-api.jar"
 # mkpack adds these itself
 rm "$t/img/system/framework/tinydroid.dex"; mv "$t"/img/system/framework/classes-*.idx "$t/"; mkdir "$t/apps" "$t/out"
 apps=$(python3 -I -c "import json, sys; print(' '.join(a.split('/')[-1][:-4] for a in json.load(open(sys.argv[1]))['apps']))" "$dist/packs.json")
