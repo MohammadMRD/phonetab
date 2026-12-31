@@ -5,6 +5,8 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 cd "$1"
 for p in "$here"/runtime/patches/*.patch "$here"/runtime/java/*.patch; do git apply "$p"; done
 cp "$here"/runtime/core/*.rs core/src/
+cp "$here"/runtime/core/jit/*.rs core/src/a64/jit/
+cp "$here"/runtime/tools/*.mjs tools/
 cp "$here"/runtime/java/*.java java/tinydroid/
 cp "$here"/runtime/src/*.rs web/src/
 cp "$here"/runtime/web/build.rs web/

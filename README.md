@@ -13,7 +13,7 @@ Android apps in a browser tab. Open the page, wait for the home screen, and open
 
 PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds to its browser version:
 
-- **Speed.** The Java and Kotlin code of apps is translated into WebAssembly while it runs, and the graphics card draws what apps draw with OpenGL. The included 2048 went from 8 to 60 frames a second on an M1 Pro.
+- **Speed.** The code of apps, Java and Kotlin as well as native ARM64, is translated into WebAssembly while it runs, and the graphics card draws what apps draw with OpenGL. The included 2048 went from 8 to 60 frames a second on an M1 Pro.
 - **The network**, through a small relay.
 - **Web pages inside of apps**, shown by the Chrome of your computer.
 - **microG** as a switch, for apps that ask for Google Play Services.
@@ -41,7 +41,7 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 Read this before you expect a phone.
 
 - **The network needs a relay.** A web page cannot open connections, so something has to do it for the apps. `make run` and `make dev` have a relay built in. A copy of the page on a plain web host has none, and apps are offline there ([more](#the-network)).
-- **It is slower than a phone.** Code that runs often is translated into WebAssembly; native code (C and C++) is still interpreted, so apps that compute much in it are slow. A first start of a large app can take half a minute.
+- **It is slower than a phone.** Code that runs often is translated into WebAssembly, but everything shares one processor, where a phone has eight. A first start of a large app can take half a minute.
 - **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
 - No camera, no microphone.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
@@ -107,7 +107,7 @@ The relay in `make run` and `make dev` serves its own page and nobody else's, an
 
 ## Changing the runtime
 
-**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates the code of apps, `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG and the location need. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG and the location need. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 

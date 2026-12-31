@@ -1,3 +1,49 @@
+diff --git a/core/src/a64/cpu.rs b/core/src/a64/cpu.rs
+index 5afb40f..fedc116 100644
+--- a/core/src/a64/cpu.rs
++++ b/core/src/a64/cpu.rs
+@@ -107,7 +107,7 @@ impl Cpu {
+     pub fn nzcv(&self) -> u32 { (self.n as u32) << 31 | (self.z as u32) << 30 | (self.c as u32) << 29 | (self.vf as u32) << 28 }
+     pub fn set_nzcv(&mut self, v: u32) { self.n = v >> 31 & 1 != 0; self.z = v >> 30 & 1 != 0; self.c = v >> 29 & 1 != 0; self.vf = v >> 28 & 1 != 0; }
+     #[inline(always)]
+-    fn addc(&mut self, a: u64, b: u64, ci: u64, sf: bool, flags: bool) -> u64 {
++    pub(super) fn addc(&mut self, a: u64, b: u64, ci: u64, sf: bool, flags: bool) -> u64 {
+         if sf {
+             let (s, c1) = a.overflowing_add(b);
+             let (s, c2) = s.overflowing_add(ci);
+@@ -120,12 +120,12 @@ impl Cpu {
+             s as u64
+         }
+     }
+-    fn logic_flags(&mut self, v: u64, sf: bool) { self.n = if sf { (v as i64) < 0 } else { (v as i32) < 0 }; self.z = if sf { v == 0 } else { v as u32 == 0 }; self.c = false; self.vf = false; }
++    pub(super) fn logic_flags(&mut self, v: u64, sf: bool) { self.n = if sf { (v as i64) < 0 } else { (v as i32) < 0 }; self.z = if sf { v == 0 } else { v as u32 == 0 }; self.c = false; self.vf = false; }
+     pub fn undef(&mut self, i: u32) { self.stop = Some(Stop::Undef(i)); }
+ 
+     /// Execute up to `n` instructions.
+     pub fn run(&mut self, n: u32) -> (Stop, u32) {
+-        #[cfg(target_arch = "x86_64")]
++        #[cfg(any(target_arch = "x86_64", target_arch = "wasm32"))]
+         if super::jit::on() { return super::jit::run(self, n); }
+         self.interpret(n)
+     }
+diff --git a/core/src/a64/mod.rs b/core/src/a64/mod.rs
+index 0e27c22..f67322e 100644
+--- a/core/src/a64/mod.rs
++++ b/core/src/a64/mod.rs
+@@ -10,8 +10,12 @@ pub mod gl;
+ pub mod hle;
+ #[cfg(target_arch = "x86_64")]
+ pub mod jit;
++/// Into WebAssembly, for the browser
++#[cfg(target_arch = "wasm32")]
++#[path = "jit/wasm.rs"]
++pub mod jit;
+ /// Without a translator for this machine
+-#[cfg(not(target_arch = "x86_64"))]
++#[cfg(not(any(target_arch = "x86_64", target_arch = "wasm32")))]
+ pub mod jit { pub fn invalidate(_: u64, _: u64) {} pub fn on() -> bool { false } pub fn held() -> usize { 0 } pub fn why() -> Option<&'static str> { None } pub fn report() -> String { "no translator for this machine".into() } }
+ pub mod jni;
+ pub mod mediandk;
 diff --git a/core/src/dj/mod.rs b/core/src/dj/mod.rs
 index bdc5886..c61c1a6 100644
 --- a/core/src/dj/mod.rs
@@ -29,6 +75,83 @@ index bdc5886..c61c1a6 100644
                  vm.dj.rest = rest;
                  *budget -= 1 - b;
                  if b <= 0 { if let Stop::Yield = s { return Stop::Switch; } }
+diff --git a/core/src/front.rs b/core/src/front.rs
+index e0dd9a2..ee64283 100644
+--- a/core/src/front.rs
++++ b/core/src/front.rs
+@@ -22,11 +22,20 @@ const OPENS: u64 = MS;
+ /// Sound goes before everything, but a thread that only says that it makes some does not get more than half of the time.
+ pub const LOUD: i32 = -16;
+ const NOISE: u64 = 8 * MS;
++/// Whoever has finished a picture for a window not longer ago than this draws (a map has a thread for that, and others that read what it shows). He comes
++/// behind the main thread and before the others, who have a quarter of the time beside him: so far may he get ahead of them, as the front does.
++const DRAWS: u64 = 250 * MS;
++const BRUSH: u64 = 8 * MS;
++/// A main thread that never rests (a finger moves, and every move is work) is not to keep him waiting either: on a phone each has a processor. So far may it get
++/// ahead of him, and then they take turns.
++const FORE: u64 = 4 * MS;
+ 
+ #[derive(Default)]
+ pub struct Front {
+     /// time that the front has had, less what the others had (see `AHEAD`); the same for sound; when the main thread wanted nothing the last time
+     ahead: u64, noise: u64, rested: u64,
++    /// who has finished a picture for a window last, and when; who goes on for that now (he, or whoever has what he waits for), and how far he is ahead
++    pub drew: (u32, u64), painter: u32, brush: u64, fore: u64,
+     /// The main thread lets others go first this once (Thread.yield).
+     pub polite: bool,
+     /// Whose turn it is. 0: nobody's
+@@ -77,8 +86,19 @@ impl Vm {
+     #[inline(always)]
+     pub fn strict(&self) -> bool { self.slice == 0 && !self.steady && !self.ext.fw.game }
+     /// The main thread, or whoever has what it waits for. 0: none of them can go on.
+-    pub fn front(&mut self, now: u64) -> u32 {
+-        let mut id = self.main_tid;
++    pub fn front(&mut self, now: u64) -> u32 { self.goes(self.main_tid, now) }
++    /// Whoever draws into a window, or has what he waits for, if he is to go before `pick`, whose turn it would be: the front, or `other`. 0: no
++    pub fn painter(&mut self, now: u64, front: u32, other: u32, pick: u32) -> u32 {
++        let (id, at) = self.fr.drew;
++        self.fr.painter = if id == 0 || id == self.main_tid || now > at + DRAWS { 0 } else { self.goes(id, now) };
++        let p = self.fr.painter;
++        if p == 0 || p == front || p == pick { return 0; }
++        if pick == front { return if front == self.main_tid && self.fr.fore >= FORE { p } else { 0 }; }
++        if pick == other && self.fr.brush < BRUSH { p } else { 0 }
++    }
++    /// This thread, or whoever has what it waits for. 0: none of them can go on.
++    fn goes(&mut self, id: u32, now: u64) -> u32 {
++        let mut id = id;
+         for _ in 0..8 {
+             let Some(Some(t)) = self.threads.get(id as usize) else { return 0 };
+             if t.dead || t.held || t.out || t.on != 0 { return 0; }
+@@ -196,6 +216,9 @@ impl Vm {
+         let Some(Some(t)) = self.threads.get(id as usize) else { return };
+         let (loud, opens, f) = (t.nice <= LOUD, self.ext.fw.screen.seq == 0, &mut self.fr);
+         f.noise = if loud { f.noise + ns } else { f.noise.saturating_sub(ns) };
++        if id == front { f.fore = (f.fore + ns).min(2 * FORE); } else if id == f.painter { f.fore = f.fore.saturating_sub(ns); }
++        if front == 0 { f.fore = 0; }
++        if id == f.painter && id != front { f.brush = (f.brush + ns).min(2 * BRUSH); } else if id != front && !loud { f.brush = f.brush.saturating_sub(ns * 3); }
+         if id == front { f.ahead = (f.ahead + ns).min(2 * AHEAD); f.worked = true; f.made += self.heap.total_alloc - f.was; } else if !loud { f.ahead = f.ahead.saturating_sub(ns * if opens { 3 } else if now > f.rested + LONG { 4 } else { 16 }); }
+     }
+     /// A turn begins. `next`: when the main thread or somebody with sound wants to go on
+@@ -297,5 +320,5 @@ impl Vm {
+         None
+     }
+     /// Nobody wants a turn.
+-    pub fn all_rest(&mut self) { (self.fr.ahead, self.fr.noise, self.fr.polite) = (0, 0, false); }
++    pub fn all_rest(&mut self) { (self.fr.ahead, self.fr.noise, self.fr.polite, self.fr.brush) = (0, 0, false, 0); }
+ }
+diff --git a/core/src/fw/gl.rs b/core/src/fw/gl.rs
+index 28c19a5..4f069fe 100644
+--- a/core/src/fw/gl.rs
++++ b/core/src/fw/gl.rs
+@@ -176,6 +176,8 @@ pub fn swap(vm: &mut Vm, h: u64) -> NRes {
+     let rc = s.rc.clone();
+     let win = match &s.win { Some(w) => w.clone(), None => { if let Some(c) = context(vm) { c.last = None; c.dirty = true; if c.gpu.is_some() { host::swap(c, &rc, false); return Ok(1); } } surf(&rc).swap(); return Ok(1); } };
+     if win.borrow().dead { return Ok(fail(vm, BAD_NATIVE_WINDOW)); }
++    // (front.rs: this thread draws)
++    if vm.fr.turn != 0 { vm.fr.drew = (vm.fr.turn, vm.host.now()); }
+     if !vm.ext.fw.game && vm.ext.fw.big < 400 { big(vm, &win); }
+     let e = egl(vm);
+     let s = e.surfs.get_mut(&h).unwrap();
 diff --git a/core/src/gl/host.rs b/core/src/gl/host.rs
 index 6fffcae..bb677b2 100644
 --- a/core/src/gl/host.rs
@@ -138,6 +261,19 @@ index 808a3d6..1c75c95 100644
  pub mod keymap;
  pub mod lang;
  pub mod loader;
+diff --git a/core/src/vm.rs b/core/src/vm.rs
+index 157f7eb..ee7c838 100644
+--- a/core/src/vm.rs
++++ b/core/src/vm.rs
+@@ -1109,6 +1109,8 @@ impl Vm {
+                 if lead != 0 { pick = lead; if self.fr.then == 0 { self.fr.then = hint; } }
+                 let other = pick;
+                 if strict && !ahead { pick = self.first(loud, front, pick, now); }
++                // whoever draws comes before the rest, as long as he leaves them their share
++                if strict && lead == 0 && pick != 0 { let p = self.painter(now, front, other, pick); if p != 0 { pick = p; } }
+                 if lead != 0 && pick == lead { soon = soon.min(now + rest); }
+                 if lead == 0 && pick != 0 && pick == other { self.vnow = self.vnow.max(least); }
+             }
 diff --git a/host/src/net.rs b/host/src/net.rs
 index 719e31d..74ee7ab 100644
 --- a/host/src/net.rs
@@ -216,7 +352,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..103403e 100644
+index a48d0f5..e7fc656 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -289,7 +425,7 @@ index a48d0f5..103403e 100644
      }
      let mut apps = apps.lines();
 -    let mut c = Config { w, h, dpi, cache: "/data/cache".into(), ..Default::default() };
-+    if js_quick() != 0 { tinydroid_core::wj::offer(|m| js_make(m.as_ptr(), m.len())); }
++    if js_quick() != 0 { tinydroid_core::wj::offer(|m| js_make(m.as_ptr(), m.len())); tinydroid_core::a64::jit::offer(|m| js_make(m.as_ptr(), m.len())); }
 +    let online = js_net_on() != 0;
 +    // the graphics card draws wherever the browser has one to offer
 +    tinydroid_core::gl::host::way("gpu");
@@ -316,8 +452,27 @@ index a48d0f5..103403e 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
+@@ -121,7 +163,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+ pub extern "C" fn stats() -> *const f64 {
+     let (all, have) = tinydroid_core::mem::usage();
+     unsafe { pages::scan(24 << 20); }
+-    let v = &m().vm;
++    let v = &mut m().vm;
+     #[allow(static_mut_refs)]
++    // what has become of the app's ARM64 code, whenever that is more
++    static mut UNITS: u32 = 0;
++    let n = tinydroid_core::a64::jit::stats().units;
++    if unsafe { UNITS } != n { unsafe { UNITS = n; } v.log(4, "native", &tinydroid_core::a64::jit::report()); }
+     unsafe { STATS = [used() as f64, core::arch::wasm32::memory_size(0) as f64 * 65536., all as f64, have as f64, v.heap.used_bytes() as f64, v.nloaded as f64, v.insns as f64, v.threads.iter().flatten().count() as f64]; STATS.as_ptr() }
+ }
++
++/// Translated ARM64 code against the interpreter: how many of `rounds` random programs come out differently (tools/armtest.mjs). `arm_said` tells more
++#[no_mangle]
++pub extern "C" fn arm_test(seed: u32, rounds: u32, only: u32) -> u32 { tinydroid_core::a64::jit::offer(|m| unsafe { js_make(m.as_ptr(), m.len()) }); tinydroid_core::a64::jit::wtest::run(seed, rounds, only) }
++#[no_mangle]
++pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..c07d1f0 100644
+index 3c12084..e931034 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,18 @@
@@ -341,7 +496,7 @@ index 3c12084..c07d1f0 100644
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -117,6 +124,18 @@ const env = {
+@@ -117,6 +124,19 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -351,8 +506,9 @@ index 3c12084..c07d1f0 100644
 +  js_make: (p, n) => {
 +    try {
 +      const e = { m: mem, t: ex.__indirect_function_table }; for (const k in ex) if (k.startsWith('wj_')) e[k.slice(3)] = ex[k];
-+      const f = new WebAssembly.Instance(new WebAssembly.Module(bytes(p, n).slice()), { e }).exports.f, at = e.t.grow(1);
-+      e.t.set(at, f); return at;
++      // (one module may hold many functions: each module costs the browser much more than its code)
++      const f = Object.values(new WebAssembly.Instance(new WebAssembly.Module(bytes(p, n).slice()), { e }).exports), at = e.t.grow(f.length);
++      f.forEach((f, k) => e.t.set(at + k, f)); return at;
 +    } catch (x) { post({ log: 'translation: ' + x, prio: 6 }); return 0; }
 +  },
 +  js_net_on: () => net ? 1 : 0, js_net_open: () => net.open(), js_net_send: (h, p, n) => net.send(h, p, n), js_net_recv: (h, p, n, peek) => net.recv(h, p, n, peek), js_net_ready: h => net.ready(h), js_net_avail: h => net.avail(h), js_net_error: h => net.error(h), js_net_shut: h => net.shut(h), js_net_close: h => net.close(h), js_net_rang: () => net ? net.rang() : 0,
@@ -360,7 +516,7 @@ index 3c12084..c07d1f0 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -126,6 +145,7 @@ function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); }
+@@ -126,6 +146,7 @@ function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); }
  function loop() {
    clearTimeout(timer); timer = 0;
    if (!running) return;
@@ -368,7 +524,7 @@ index 3c12084..c07d1f0 100644
    const t = performance.now();
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
-@@ -133,9 +153,9 @@ function loop() {
+@@ -133,9 +154,9 @@ function loop() {
    if (next !== null) { const n = next; next = null; save(); start(n); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
@@ -380,7 +536,7 @@ index 3c12084..c07d1f0 100644
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +184,9 @@ async function start(what) {
+@@ -164,6 +185,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -390,7 +546,7 @@ index 3c12084..c07d1f0 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +194,7 @@ async function start(what) {
+@@ -171,6 +195,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -398,7 +554,7 @@ index 3c12084..c07d1f0 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +214,27 @@ const on = {
+@@ -190,20 +215,27 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {

@@ -23,7 +23,7 @@ export function About() {
           <li>Apps reach the network only through a relay, because a web page cannot open connections itself. Settings shows if there is one.</li>
           <li>Web pages inside of apps need the local server of PhoneTab, and Chrome on that computer.</li>
           <li>No camera and no microphone.</li>
-          <li>Native code in apps is interpreted, so what computes much in it is slow. The first start of a large app can take half a minute.</li>
+          <li>All of an app shares one processor, where a phone has eight, so heavy ones are slower. The first start of a large app can take half a minute.</li>
           <li>Only single .apk files can be opened, not .xapk, .apks or .apkm.</li>
           <li>No services of Google, and no Play Store.</li>
           <li>One device runs at a time. A second tab waits for the first to close.</li>

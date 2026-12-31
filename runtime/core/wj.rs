@@ -221,8 +221,8 @@ pub unsafe extern "C" fn wj_put(a: u32, i: u32, v: u32) -> i32 {
 }
 
 // ---- WebAssembly ----
-fn leb(o: &mut Vec<u8>, mut v: u32) { loop { let b = v as u8 & 127; v >>= 7; if v == 0 { o.push(b); return; } o.push(b | 128); } }
-fn sleb(o: &mut Vec<u8>, mut v: i64) { loop { let b = v as u8 & 127; v >>= 7; if v == 0 && b & 64 == 0 || v == -1 && b & 64 != 0 { o.push(b); return; } o.push(b | 128); } }
+pub(crate) fn leb(o: &mut Vec<u8>, mut v: u32) { loop { let b = v as u8 & 127; v >>= 7; if v == 0 { o.push(b); return; } o.push(b | 128); } }
+pub(crate) fn sleb(o: &mut Vec<u8>, mut v: i64) { loop { let b = v as u8 & 127; v >>= 7; if v == 0 && b & 64 == 0 || v == -1 && b & 64 != 0 { o.push(b); return; } o.push(b | 128); } }
 const I32: u8 = 0x7f;
 const I64: u8 = 0x7e;
 const F32: u8 = 0x7d;
