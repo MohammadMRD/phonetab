@@ -152,8 +152,127 @@ index 28c19a5..4f069fe 100644
      if !vm.ext.fw.game && vm.ext.fw.big < 400 { big(vm, &win); }
      let e = egl(vm);
      let s = e.surfs.get_mut(&h).unwrap();
+diff --git a/core/src/fw/view.rs b/core/src/fw/view.rs
+index 44b0d77..06290a2 100644
+--- a/core/src/fw/view.rs
++++ b/core/src/fw/view.rs
+@@ -52,12 +52,12 @@ fn came(vm: &mut Vm, parcel: Ref) -> Option<SurfRc> { let p = native_of(vm, parc
+ /// `held`: the host could not take the last change. `band`: the lines that are drawn. `grab`: somebody wants all of it.
+ /// `turn`: how the device is held, in quarters from the way it was made; `w` and `h` are what one sees then. `wait`: it was
+ /// just turned, and until then nothing is shown, so that nobody sees windows that have the old size.
+-pub struct Screen { pub w: i32, pub h: i32, pub dpi: i32, pub fmt: Fmt, pub seq: u32, pub damage: IRect, pub on: bool, pub held: bool, /* until when a device without a window shows nothing */ pub empty: u64, pub turn: i32, pub wait: u64, band: Vec<u8>, grab: Grab, /* the graphics card has put the last picture into the window */ straight: bool, /* what lies above the picture of the graphics card; None: not drawn since it changed */ above: Option<Rc<crate::gl::host::Above>>, /* whose picture that was */ front: Option<Weak<RefCell<Surf>>>, /* how often it was looked for what changed */ pub round: u32, /* for tests: what a host has seen so far */ proof: Option<Box<proof::Proof>> }
++pub struct Screen { pub w: i32, pub h: i32, pub dpi: i32, pub fmt: Fmt, pub seq: u32, pub damage: IRect, pub on: bool, pub held: bool, /* until when a device without a window shows nothing */ pub empty: u64, pub turn: i32, pub wait: u64, band: Vec<u8>, grab: Grab, /* the graphics card has put the last picture into the window */ straight: bool, /* what lies above the picture of the graphics card, and where that is not true any more */ above: Option<Rc<crate::gl::host::Above>>, stale: IRect, /* whose picture that was, and where it is */ front: Option<Weak<RefCell<Surf>>>, spot: [i32; 4], /* how often it was looked for what changed */ pub round: u32, /* for tests: what a host has seen so far */ proof: Option<Box<proof::Proof>> }
+ #[derive(Default)]
+ enum Grab { #[default] No, Wanted, Done(Vec<u32>) }
+ /// Lines that are drawn at a time
+ const BAND: i32 = 128;
+-impl Default for Screen { fn default() -> Screen { Screen { w: 540, h: 960, dpi: 240, fmt: Fmt::Rgba, seq: 0, damage: IRect::default(), on: true, held: false, empty: 0, turn: 0, wait: 0, band: vec![], grab: Grab::No, straight: false, above: None, front: None, round: 0, proof: None } } }
++impl Default for Screen { fn default() -> Screen { Screen { w: 540, h: 960, dpi: 240, fmt: Fmt::Rgba, seq: 0, damage: IRect::default(), on: true, held: false, empty: 0, turn: 0, wait: 0, band: vec![], grab: Grab::No, straight: false, spot: [0; 4], above: None, stale: IRect::default(), front: None, round: 0, proof: None } } }
+ impl Screen {
+     pub fn set(&mut self, w: i32, h: i32, dpi: i32, fmt: Fmt) { *self = Screen { w, h, dpi, fmt, ..Default::default() }; self.damage = IRect::new(0, 0, w, h); }
+     /// Width and height the way it was made
+@@ -206,8 +206,8 @@ impl Vis {
+     fn hides(&self, part: &IRect) -> bool { if self.page.get() { return true; } let b = self.s.borrow(); b.opaque() && self.a >= 1. && matches!(b.c, Content::Root(_) | Content::Buf(_)) && self.r.sect(part) == *part }
+ }
+ /// Look through all windows for what is not as it was on the last picture. Returns the things that they are made of, what has to be painted anyway, and
+-/// whether anything has changed that is not only the next frame of a game or a video.
+-fn look(vm: &mut Vm, vis: &[Vis], full: &IRect) -> (Vec<Item>, Vec<IRect>, bool) {
++/// where something has changed that is not only the next frame of a game or a video.
++fn look(vm: &mut Vm, vis: &[Vis], full: &IRect) -> (Vec<Item>, Vec<IRect>, IRect) {
+     let mut now: Vec<Shown> = vis.iter().map(|v| v.shown()).collect();
+     let last = std::mem::take(&mut vm.ext.fw.stack);
+     let mut more = vec![std::mem::take(&mut vm.ext.fw.screen.damage).sect(full)];
+@@ -252,6 +252,7 @@ fn look(vm: &mut Vm, vis: &[Vis], full: &IRect) -> (Vec<Item>, Vec<IRect>, bool)
+     for r in super::sysui::places(vm) { w.say(r, r, (0, 0), SOME); }
+     vm.ext.fw.stack = now;
+     let drawn = !more.is_empty() || w.items.iter().any(|i| i.kind == OTHER || i.d != (0, 0) || i.old != i.new);
++    let drawn = if drawn { w.items.iter().map(|i| i.old.union(&i.new)).chain(more.iter().copied()).fold(IRect::default(), |a, r| a.union(&r)).sect(full) } else { IRect::default() };
+     w.items.append(&mut frames);
+     (w.items, more, drawn)
+ }
+@@ -287,9 +288,10 @@ pub fn compose(vm: &mut Vm) -> bool {
+         if s.seq != 0 || now < s.empty { s.damage = all; return false; }
+     }
+     if !vm.host.ready() { let s = &mut vm.ext.fw.screen; s.damage = all; s.held = true; return false; }
+-    if drawn { vm.ext.fw.screen.above = None; }
++    if !drawn.empty() { let s = &mut vm.ext.fw.screen; s.stale = s.stale.union(&drawn); }
+     let from_card = ticks();
+     if straight(vm, &vis, &full) { vm.ext.fw.ledger.add(HAND, from_card); let sc = &mut vm.ext.fw.screen; sc.straight = true; sc.seq += 1; super::pulse::there(vm, from); return true; }
++    vm.ext.fw.screen.above = None;
+     // the host has not seen what went into its window by itself
+     let known = !std::mem::take(&mut vm.ext.fw.screen.straight) && proof::how() != proof::How::Full;
+     let fmt = vm.ext.fw.screen.fmt;
+@@ -386,7 +388,7 @@ fn prove(vm: &mut Vm, vis: &[Vis], full: &IRect, new: &Plan) {
+     }
+     vm.ext.fw.screen.proof = Some(p);
+ }
+-/// A picture of the graphics card that covers the screen goes into the window without coming here. What lies above it is drawn once,
++/// A picture of the graphics card that covers the screen, or that nothing lies below, such as a map with controls around it, goes into the window without coming here. What lies above it is drawn once,
+ /// and the card puts it there every time.
+ fn straight(vm: &mut Vm, vis: &[Vis], full: &IRect) -> bool {
+     let Some(i) = vis.iter().rposition(|v| matches!(&v.s.borrow().c, Content::Buf(b) if b.gl.is_some())) else { return false };
+@@ -394,10 +396,20 @@ fn straight(vm: &mut Vm, vis: &[Vis], full: &IRect) -> bool {
+     let b = match &v.s.borrow().c { Content::Buf(b) => b.clone(), _ => return false };
+     // one with holes shows what is below, and that is nothing if it is the lowest
+     let Some(f) = b.gl.as_ref().and_then(|f| f.distant(i == 0)) else { return false };
+-    if v.r.sect(full) != *full || v.a < 1. { crate::gl::host::mixed(f); return false; }
++    let whole = v.r.sect(full) == *full;
++    let part = i == 0 && v.r.sect(full) == v.r && v.clip.sect(&v.r) == v.r && !v.r.empty();
++    if !whole && !part || v.a < 1. { crate::gl::host::mixed(f); return false; }
+     if !vm.ext.fw.screen.straight && !crate::gl::host::front(f) { return false; }
+-    let a = match &vm.ext.fw.screen.above { Some(a) => a.clone(), None => { let a = Rc::new(above(vm, &vis[i + 1..], full)); vm.ext.fw.screen.above = Some(a.clone()); a } };
+-    let there = crate::gl::host::present(f, &a);
++    let stale = std::mem::take(&mut vm.ext.fw.screen.stale);
++    let a = match vm.ext.fw.screen.above.take() {
++        Some(a) if stale.empty() => a,
++        Some(a) => Rc::new(renew(vm, &vis[i + 1..], full, Rc::try_unwrap(a).unwrap_or_else(|a| (*a).clone()), &stale)),
++        None => Rc::new(above(vm, &vis[i + 1..], full)),
++    };
++    vm.ext.fw.screen.above = Some(a.clone());
++    let spot = if whole { [full.l, full.t, full.r, full.b] } else { [v.r.l, v.r.t, v.r.r, v.r.b] };
++    let there = crate::gl::host::present(f, &a, spot);
++    vm.ext.fw.screen.spot = spot;
+     vm.ext.fw.screen.front = if there { Some(Rc::downgrade(&v.s)) } else { None };
+     if let Some(n) = crate::gl::host::note() { vm.log(5, "gl", n); }
+     there
+@@ -413,7 +425,7 @@ pub fn at_once(vm: &mut Vm, s: &SurfRc) -> bool {
+     if !vm.host.ready() { return false; }
+     let from = if vm.ext.fw.pulse.cost.is_some() { vm.host.spent() } else { 0 };
+     let t = super::ledger::ticks();
+-    let there = crate::gl::host::present(f, &a);
++    let there = crate::gl::host::present(f, &a, vm.ext.fw.screen.spot);
+     vm.ext.fw.ledger.add(super::ledger::HAND, t);
+     if let Some(n) = crate::gl::host::note() { vm.log(5, "gl", n); }
+     if !there { return false; }
+@@ -455,6 +467,26 @@ fn above(vm: &mut Vm, vis: &[Vis], full: &IRect) -> crate::gl::host::Above {
+     }
+     o
+ }
++/// The same after something has changed within `r`: only that is drawn again
++fn renew(vm: &mut Vm, vis: &[Vis], full: &IRect, mut o: crate::gl::host::Above, r: &IRect) -> crate::gl::host::Above {
++    let (w, h, stride) = (full.w(), full.h(), full.w() as usize * 4);
++    if o.px.is_empty() || (o.w, o.h) != (w, h) { return above(vm, vis, full); }
++    // lines that it does not have yet
++    let (t, b) = (o.t.min(r.t), o.b.max(r.b));
++    if (t, b) != (o.t, o.b) { let mut px = vec![0u32; w as usize * (b - t) as usize]; px[(o.t - t) as usize * w as usize..][..o.px.len()].copy_from_slice(&o.px); (o.px, o.t, o.b) = (px, t, b); }
++    for y in r.t..r.b { let at = (y - o.t) as usize * w as usize; o.px[at + r.l as usize..at + r.r as usize].fill(0); }
++    let p = (o.px.as_mut_ptr() as *mut u8).wrapping_sub(o.t as usize * stride);
++    for v in vis {
++        let clip = v.clip.sect(&v.r).sect(r);
++        if clip.empty() || v.a <= 0. || matches!(v.s.borrow().c, Content::None) { continue; }
++        v.draw(&mut Ren::new(Target { p, w, h, stride, fmt: Fmt::Rgba }, clip));
++    }
++    let mut n = Ren::new(Target { p, w, h, stride, fmt: Fmt::Rgba }, *r);
++    super::sysui::draw(vm, &mut n, r);
++    n.settle();
++    (o.was, o.id, o.new) = (o.id, vm.ext.fw.screen.round as u64 + 1, (r.t, r.b));
++    o
++}
+ /// What is dimmed behind a dialog has one colour that lets something through: no layer is needed for that.
+ fn hue(c: &[f32; 3], a: f32) -> u32 { let q = |v: f32| (v.clamp(0., 1.) * 255.) as u32; ((a.clamp(0., 1.) * 255. + 0.5) as u32) << 24 | q(c[0]) << 16 | q(c[1]) << 8 | q(c[2]) }
+ /// Draw a part of the screen into memory that may hold anything.
 diff --git a/core/src/gl/host.rs b/core/src/gl/host.rs
-index 6fffcae..bb677b2 100644
+index 6fffcae..e2bdfb5 100644
 --- a/core/src/gl/host.rs
 +++ b/core/src/gl/host.rs
 @@ -20,6 +20,9 @@ pub trait Driver {
@@ -166,7 +285,7 @@ index 6fffcae..bb677b2 100644
      /// Is it OpenGL ES, or the big OpenGL that understands its shaders, too?
      fn es(&self) -> bool;
      /// A picture starts on its way into that window: from here on counts what `show` says. The first thing it does is to change to another context, and there some drivers wait already until
-@@ -79,8 +82,24 @@ macro_rules! own { ($($n:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {
+@@ -79,10 +82,26 @@ macro_rules! own { ($($n:ident($($a:ident: $t:ty),*) $(-> $r:ty)?;)*) => {
      /// Functions that are called from here
      #[allow(non_snake_case)] #[derive(Default)] struct Own { $($n: usize),* }
      impl Own { fn load(f: &mut dyn FnMut(&str) -> usize) -> Result<Own, String> { let o = Own { $($n: f(stringify!($n))),* }; $(if o.$n == 0 { return Err(format!("the driver has no {}", stringify!($n))); })* Ok(o) } }
@@ -189,8 +308,11 @@ index 6fffcae..bb677b2 100644
 +#[cfg(target_arch = "wasm32")]
 +impl<T> Word for *mut T { fn put(self, a: &mut A, at: &mut (usize, usize)) { (self as usize).put(a, at) } fn back(v: f64) -> Self { v as usize as Self } }
  own! {
-     glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush();
+-    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glFlush();
++    glGetError() -> u32; glGetString(e: u32) -> *const c_char; glGetStringi(e: u32, i: u32) -> *const c_char; glGetIntegerv(e: u32, p: *mut i32); glEnable(e: u32); glDisable(e: u32); glClear(m: u32); glFlush();
      glGenFramebuffers(n: i32, p: *mut u32); glDeleteFramebuffers(n: i32, p: *const u32); glBindFramebuffer(t: u32, n: u32); glFramebufferRenderbuffer(t: u32, a: u32, k: u32, n: u32); glCheckFramebufferStatus(t: u32) -> u32; glFramebufferTexture2D(t: u32, a: u32, k: u32, n: u32, l: i32);
+     glGenRenderbuffers(n: i32, p: *mut u32); glDeleteRenderbuffers(n: i32, p: *const u32); glBindRenderbuffer(t: u32, n: u32); glRenderbufferStorage(t: u32, f: u32, w: i32, h: i32);
+     glDrawBuffers(n: i32, p: *const u32); glReadBuffer(e: u32); glInvalidateFramebuffer(t: u32, n: i32, p: *const u32);
 @@ -114,7 +133,9 @@ fn floats(n: &str) -> u16 {
      }
  }
@@ -202,6 +324,59 @@ index 6fffcae..bb677b2 100644
  unsafe fn raw(e: &Entry, a: &A) -> u64 { let (i, f) = (&a.i, &a.f); std::mem::transmute::<usize, unsafe extern "C" fn(u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, u64, f32, f32, f32, f32, f32, f32, f32, f32) -> u64>(e.at)(i[0], i[1], i[2], i[3], i[4], i[5], i[6], i[7], i[8], i[9], i[10], i[11], i[12], i[13], i[14], i[15], f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]) }
  /// On Windows each argument has its place, and the first four of them have a register of either kind.
  #[cfg(windows)]
+@@ -338,11 +359,11 @@ impl Shot {
+ }
+ impl Drop for Shot { fn drop(&mut self) { if self.col != 0 { let s = self.sync.replace(0); if s != 0 && self.g.enter().is_some() { card().glDeleteSync(s); } self.g.spare.borrow_mut().push((self.col, self.w, self.h, self.f)); return; } self.rest(); self.g.pool.borrow_mut().push((self.buf, self.size)); } }
+ /// What lies above a picture that goes into the window by itself: some lines of the screen as pixels that have alpha, colours multiplied with it.
+-#[derive(Default)]
+-pub struct Above { pub id: u64, /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32> }
++#[derive(Default, Clone)]
++pub struct Above { pub id: u64, /* the one before it, of which only these lines were others; 0: there is none */ pub was: u64, pub new: (i32, i32), /* the screen */ pub w: i32, pub h: i32, /* the first of the lines, and the one behind the last */ pub t: i32, pub b: i32, pub px: Vec<u32> }
+ /// The same as a texture, and the program that draws it
+ #[derive(Default)]
+-struct Over { prog: u32, tex: u32, at: i32, id: u64, bad: bool }
++struct Over { prog: u32, tex: u32, at: i32, id: u64, /* first line and last one of the texture */ lines: (i32, i32), bad: bool }
+ impl Over {
+     /// Our own context is the current one, and the window is where it draws.
+     fn draw(&mut self, d: &Card, a: &Above, w: i32, h: i32) {
+@@ -365,8 +386,12 @@ impl Over {
+             d.glGenTextures(1, &mut self.tex);
+         }
+         d.glBindTexture(0x0de1, self.tex);
+-        if self.id != a.id {
++        if self.id != a.id && a.was != 0 && self.id == a.was && self.lines == (a.t, a.b) {
+             self.id = a.id;
++            let (t, b) = a.new;
++            d.glTexSubImage2D(0x0de1, 0, 0, t - a.t, a.w, b - t, 0x1908, 0x1401, a.px[(t - a.t) as usize * a.w as usize..].as_ptr() as *const u8);
++        } else if self.id != a.id {
++            (self.id, self.lines) = (a.id, (a.t, a.b));
+             for (e, v) in [(0x2801, 0x2601), (0x2800, 0x2601), (0x2802, 0x812f), (0x2803, 0x812f)] { d.glTexParameteri(0x0de1, e, v); }
+             d.glTexImage2D(0x0de1, 0, 0x8058, a.w, a.b - a.t, 0, 0x1908, 0x1401, a.px.as_ptr() as *const u8);
+         }
+@@ -391,8 +416,8 @@ pub fn front(s: &Shot) -> bool {
+     s.g.direct.set(there || env().3);
+     there && s.col != 0
+ }
+-/// Put a frame into the window by itself, with what lies above it. False if that cannot be (yet)
+-pub fn present(s: &Shot, a: &Above) -> bool {
++/// Put a frame into the window by itself, to where it is on the screen (left, top, right, bottom), with what lies above it. False if that cannot be (yet)
++pub fn present(s: &Shot, a: &Above, at: [i32; 4]) -> bool {
+     let d = card();
+     d.drv.begin();
+     if s.g.ours().is_none() { return false; }
+@@ -409,7 +434,11 @@ pub fn present(s: &Shot, a: &Above) -> bool {
+         d.glDeleteSync(f);
+     }
+     d.glBindFramebuffer(0x8ca9, 0);
+-    d.glBlitFramebuffer(0, 0, s.w, s.h, 0, 0, w, h, 0x4000, if (w, h) == (s.w, s.h) { 0x2600 } else { 0x2601 });
++    // (lines are counted from below there)
++    let (x, y) = (|x: i32| x * w / a.w.max(1), |y: i32| h - y * h / a.h.max(1));
++    let to = [x(at[0]), y(at[3]), x(at[2]), y(at[1])];
++    if to != [0, 0, w, h] { d.glClear(0x4000); }
++    d.glBlitFramebuffer(0, 0, s.w, s.h, to[0], to[1], to[2], to[3], 0x4000, if (to[2] - to[0], to[3] - to[1]) == (s.w, s.h) { 0x2600 } else { 0x2601 });
+     if a.b > a.t { s.g.over.borrow_mut().draw(d, a, w, h); }
+     let look = |x: i32, y: i32| { let d = card(); let mut p = [0u8; 4]; d.glBindFramebuffer(0x8ca8, 0); d.glReadPixels(x, h - 1 - y, 1, 1, 0x1908, 0x1401, p.as_mut_ptr()); u32::from_le_bytes(p) & 0xff_ffff };
+     d.lag.sync = [last, d.glFenceSync(0x9117, 0)];
 diff --git a/core/src/interp.rs b/core/src/interp.rs
 index cc68112..a5f19c0 100644
 --- a/core/src/interp.rs
@@ -383,7 +558,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..91d3cee 100644
+index a48d0f5..59189ee 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -451,7 +626,16 @@ index a48d0f5..91d3cee 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -76,14 +110,19 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -55,6 +89,8 @@ static mut SOUND: bool = false;
+ pub extern "C" fn sound() { unsafe { SOUND = true } }
+ static mut M: Option<Machine> = None;
+ fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
++/// How big the screen is right now; None before there is a device
++fn screen() -> Option<(i32, i32)> { #[allow(static_mut_refs)] unsafe { M.as_ref() }.map(|m| (m.vm.ext.fw.screen.w, m.vm.ext.fw.screen.h)) }
+ fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
+ 
+ #[no_mangle]
+@@ -76,14 +112,19 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -473,7 +657,7 @@ index a48d0f5..91d3cee 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +137,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +139,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -483,7 +667,7 @@ index a48d0f5..91d3cee 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +149,9 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +151,9 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -493,7 +677,7 @@ index a48d0f5..91d3cee 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +166,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +168,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -513,7 +697,7 @@ index a48d0f5..91d3cee 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..3afffbd 100644
+index 3c12084..923ea3d 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,17 @@
@@ -536,12 +720,15 @@ index 3c12084..3afffbd 100644
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -117,6 +123,19 @@ const env = {
+@@ -117,6 +123,22 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
 +  js_gl_open: () => { if (cfg.gl === false) return 0; gpu ||= openGL({ buffer: () => mem.buffer, alloc: n => ex.alloc(n), free: (p, n) => ex.dealloc(p, n), log: s => post({ log: s, prio: 5 }) }); return gpu ? 1 : 0; },
-+  js_gl_create: () => gpu.create(), js_gl_destroy: c => gpu.destroy(c), js_gl_current: c => gpu.current(c), js_gl_find: (p, n) => gpu.find(str(p, n)), js_gl_call: (k, i, f) => gpu.call(k, i, f),
++  js_gl_create: () => gpu.create(), js_gl_destroy: c => gpu.destroy(c), js_gl_current: c => gpu.current(c), js_gl_window: (w, h) => gpu.window(w, h),
++  // from the card to the card: the picture never comes into our memory
++  js_gl_show: () => { if (turned) shape(...turned); ctx.drawImage(gpu.canvas, 0, 0); frames++; },
++  js_gl_find: (p, n) => gpu.find(str(p, n)), js_gl_call: (k, i, f) => gpu.call(k, i, f),
 +  js_quick: () => cfg.quick === false ? 0 : 1,
 +  js_make: (p, n) => {
 +    try {
@@ -556,7 +743,7 @@ index 3c12084..3afffbd 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -133,9 +152,9 @@ function loop() {
+@@ -133,9 +155,9 @@ function loop() {
    if (next !== null) { const n = next; next = null; save(); start(n); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
@@ -568,7 +755,7 @@ index 3c12084..3afffbd 100644
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +183,9 @@ async function start(what) {
+@@ -164,6 +186,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -578,7 +765,7 @@ index 3c12084..3afffbd 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +193,7 @@ async function start(what) {
+@@ -171,6 +196,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -586,7 +773,7 @@ index 3c12084..3afffbd 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +213,27 @@ const on = {
+@@ -190,20 +216,27 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {

@@ -11,6 +11,9 @@ extern "C" {
     fn js_gl_current(c: i32);
     /// The number of a function, 0 if there is none
     fn js_gl_find(p: *const u8, n: usize) -> i32;
+    /// The window: the canvas gets this size, and framebuffer 0 leads there. Put what was drawn there on the screen
+    fn js_gl_window(w: i32, h: i32);
+    fn js_gl_show();
     fn js_gl_call(k: i32, i: *const u64, f: *const f32) -> f64;
 }
 pub struct WebGl;
@@ -25,4 +28,11 @@ impl Driver for WebGl {
     fn address(&mut self, n: &CStr) -> usize { let n = n.to_bytes(); unsafe { js_gl_find(n.as_ptr(), n.len()) as usize } }
     fn call(&self, k: usize, i: &[u64; 16], f: &[f32; 16]) -> f64 { unsafe { js_gl_call(k as i32, i.as_ptr(), f.as_ptr()) } }
     fn es(&self) -> bool { true }
+    fn window(&mut self, c: u64) -> Option<(i32, i32)> {
+        let (w, h) = crate::screen()?;
+        self.current(c);
+        unsafe { js_gl_window(w, h) }
+        Some((w, h))
+    }
+    fn show(&mut self, _look: &dyn Fn(i32, i32) -> u32) -> bool { unsafe { js_gl_show() } false }
 }

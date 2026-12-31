@@ -326,6 +326,8 @@ function openGL({ buffer, alloc, free, log }) {
     create, destroy, current,
     find: s => names.indexOf(s) + 1,
     call(k, i, fl) { views(); ip = i >> 2; fp = fl >> 2; const r = calls[k](); return typeof r === 'number' ? r : 0; },
+    canvas,
+    window(w, h) { if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; } },
     end() { gl.getExtension('WEBGL_lose_context')?.loseContext(); },
   };
 }
