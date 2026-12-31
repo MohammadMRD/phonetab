@@ -21,7 +21,7 @@ final class CamOld implements Cam.Eye {
     private final Object ref; private final int id;
     private final LinkedHashMap<String, String> set = new LinkedHashMap<>();
     private final ArrayDeque<byte[]> spare = new ArrayDeque<>();
-    private Surface to;
+    private Surface to, film;
     /** It shows; somebody wants the next picture, in buffers of his own; kinds of news about a photo that is due (0: none); quarters to turn what is shown */
     private boolean on, calls, own; private int shot, turn;
     private CamOld(Object ref, int id) { this.ref = ref; this.id = id; parse(defaults(), set); }
@@ -68,6 +68,8 @@ final class CamOld implements Cam.Eye {
             if ((kinds & JPEG) != 0) tell(JPEG, 0, o.toByteArray());
         } else if (on) {
             if (to != null) Cam.put(to, turn | (id == 0 ? 0 : 4), now);
+            // a film gets it as the sensor has it, and says itself how it has to be turned
+            if (film != null) Cam.put(film, 0, now);
             if (!calls) return;
             byte[] b = own ? spare.poll() : new byte[w * h * 3 / 2];
             if (b == null || !Cam.nv21(b, w, h)) return;
@@ -104,6 +106,8 @@ final class CamOld implements Cam.Eye {
     static void setPreviewSurface(Camera c, Surface s) { CamOld o = of(c); synchronized (o) { o.to = s; } }
     static void setPreviewTexture(Camera c, SurfaceTexture t) { CamOld o = of(c); synchronized (o) { o.to = t == null ? null : new Surface(t); } }
     static void setPreviewCallbackSurface(Camera c, Surface s) { }
+    /** A MediaRecorder wants the pictures as well, or no longer (null). */
+    static void record(Camera c, Surface s) { CamOld o; synchronized (CamOld.class) { o = all.get(c); } if (o != null) synchronized (o) { o.film = s; if (s != null && !o.on) { o.on = true; o.ask(); } } }
     static void startPreview(Camera c) { CamOld o = of(c); synchronized (o) { o.on = true; o.ask(); } }
     static void _stopPreview(Camera c) { CamOld o = of(c); synchronized (o) { o.on = false; o.ask(); } }
     static boolean previewEnabled(Camera c) { return of(c).on; }

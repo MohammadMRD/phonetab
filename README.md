@@ -30,13 +30,13 @@ Most of them have conditions: see [what does not work](#what-does-not-work).
 |---|---|
 | **Open apps** | Five open-source apps are included. Any `.apk` can be opened from a file or dropped on the page, and so can apps in several parts: `.xapk`, `.apks` and `.apkm`. Nothing is sent anywhere. |
 | **Use them** | Click and drag as a finger would, scroll with the wheel, zoom with two fingers or with Ctrl or Cmd and the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
-| **Switch between them** | An app that you leave waits as it is, and goes on where it was when you come back, in a moment. Music, downloads and other work that an app shows a notification for go on meanwhile. Up to three apps stay; the one that was away longest goes first, and begins anew. |
+| **Switch between them** | An app that you leave waits as it is, and goes on where it was when you come back, in a moment. A link of an app (`example://`) opens that app. Music, downloads and other work that an app shows a notification for go on meanwhile. Up to three apps stay; the one that was away longest goes first, and begins anew. |
 | **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
 | **Exchange files** | Drop any other file on the page and it is in the downloads of the device. To get one out, share it in an app and choose "Save to this computer". |
 | **Copy and paste** | What you copy in an app is in the clipboard of your computer. Apps see what you copied elsewhere only once you paste it. |
 | **Be notified** | Your browser can show what apps notify about, while you look at something else. A click brings the app in front. Off until you turn it on. |
-| **Take photos** | Apps can look through your webcam, or the cameras of a phone. The app asks first, then the browser does. The page shows when it is on, and it goes off when you leave the app. |
-| **Speak** | Apps can hear the microphone. The app asks first, then the browser does, and the page shows when it is on. |
+| **Take photos and films** | Apps can look through your webcam, or the cameras of a phone, and record what they see. The app asks first, then the browser does. The page shows when it is on, and it goes off when you leave the app. |
+| **Speak** | Apps can hear the microphone and record it. The app asks first, then the browser does, and the page shows when it is on. |
 | **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
 | **Tilt and shake it** | Apps feel how the device is held: a phone's browser says how the phone moves, and on a computer a small pad tilts it as long as an app wants to know. When an app vibrates, the phone does, or your controller, or the picture shakes. |
 | **Play with a controller** | A controller that your browser knows, of an Xbox or a PlayStation for example, is one for apps. |
@@ -54,13 +54,12 @@ Read this before you expect a phone.
 - **The network needs a relay.** A web page cannot open connections, so something has to do it for the apps. `make run` and `make dev` have a relay built in. A copy of the page on a plain web host has none, and apps are offline there ([more](#the-network)).
 - **It is slower than a phone.** Code that runs often is translated into WebAssembly, but everything shares one processor, where a phone has eight. A first start of a large app can take half a minute.
 - **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
-- The camera works for apps that use `camera2` or the old `Camera`, and for apps that ask the system for a photo; nothing records video. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
+- The camera works for apps that use `camera2` or the old `Camera`, and for apps that ask the system for a photo. `MediaRecorder` makes films of up to 1080p and sound recordings; what it records is always H.264 and AAC, whatever the app asks for, and films need a browser that can encode H.264. Apps that encode on their own, with `MediaCodec`, cannot record yet, and neither can native code.
 - Bluetooth: no headphones, keyboards or other devices of classic Bluetooth, and a device opens only those of its services that are in the standard, widely used, or named in the code of the app.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
 - One app is on the screen at a time. An app behind it goes on only while it has a visible service, a download or sound, and after a reload none does until you open it. Alarms and push messages do not wake an app.
-- An app opens another one when it names it, or shares something with it. Links of its own kind (`example://`) do not lead to other apps.
+- Links to web pages open in your browser, also those that an app on the device would take.
 - One device at a time. A second tab waits until the first is closed.
-- The clock of the device shows UTC, whatever the time zone of the computer is.
 - The screen of the device is a picture that the runtime draws, so screen readers cannot read what is on it.
 
 Which apps work is a question for Tinydroid: its [list of tried apps](https://github.com/zhinea/tinydroid/blob/main/docs/apps.md) says more.
@@ -121,7 +120,7 @@ The relay in `make run` and `make dev` serves its own page and nobody else's, an
 
 ## Changing the runtime
 
-**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `core/mic.rs`, `core/camera.rs` and `core/sense.rs` are the microphone, the camera and the sensors of motion, `patches/` has the lines that change in Tinydroid's own files, among them how apps wait and take turns (`web/www/device.js`), and `java/` is the part of the system that apps talk to: microG, the location, the clipboard, notifications, the camera, controllers and Bluetooth. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part and the home screen with the Android SDK on your computer and renews the packs.
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `core/mic.rs`, `core/camera.rs` and `core/sense.rs` are the microphone, the camera and the sensors of motion, `core/film.rs` and `core/aacenc.rs` turn sound and pictures into files, `patches/` has the lines that change in Tinydroid's own files, among them how apps wait and take turns (`web/www/device.js`), and `java/` is the part of the system that apps talk to: microG, the location, the clipboard, notifications, the camera, recording, controllers and Bluetooth. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part and the home screen with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 

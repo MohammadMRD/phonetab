@@ -198,7 +198,7 @@ index a86a24d..4f40f53 100644
 -    for s in ["native_finalize", "native_release", "native_stop"] { n.n(s, |_, _| Ok(0)); }
  }
 diff --git a/core/src/fw/device.rs b/core/src/fw/device.rs
-index cb507a5..db4f175 100644
+index cb507a5..2a7f045 100644
 --- a/core/src/fw/device.rs
 +++ b/core/src/fw/device.rs
 @@ -4,11 +4,6 @@ use crate::natives::lang::err;
@@ -213,7 +213,7 @@ index cb507a5..db4f175 100644
      // none: which volume belongs to what sounds is then said by the usual table (AudioAttributes)
      n.class("Landroid/media/audiopolicy/AudioProductStrategy;"); n.n("native_list_audio_product_strategies", |_, _| Ok(0));
      n.class("Landroid/media/audiopolicy/AudioVolumeGroup;"); n.n("native_list_audio_volume_groups", |_, _| Ok(0));
-@@ -22,10 +17,7 @@ pub fn register(n: &mut Nats) {
+@@ -22,14 +17,6 @@ pub fn register(n: &mut Nats) {
      for s in ["native_setup", "native_finalize"] { n.n(s, |_, _| Ok(0)); }
      n.class("Landroid/media/AudioPortEventHandler;");
      for s in ["native_setup", "native_finalize"] { n.n(s, |_, _| Ok(0)); }
@@ -221,10 +221,13 @@ index cb507a5..db4f175 100644
 -    n.n("getNumberOfCameras", |_, _| Ok(0));
 -    n.n("_getCameraInfo", |_, _| err("Ljava/lang/RuntimeException;", "Fail to get camera info"));
 -    // nothing to record with either: it can be set up, but does not begin
-+    // nothing to record with: it can be set up, but does not begin
-     n.class("Landroid/media/MediaRecorder;");
-     for s in ["native_init", "native_setup", "native_reset", "native_finalize", "release", "setParameter", "setAudioSource", "setVideoSource", "setOutputFormat", "setAudioEncoder", "setVideoEncoder", "setVideoSize", "setVideoFrameRate", "setMaxDuration", "setMaxFileSize", "_setOutputFile", "getMaxAmplitude", "setPrivacySensitive", "isPrivacySensitive"] { n.n(s, |_, _| Ok(0)); }
-     n.n("_prepare", |_, _| err("Ljava/io/IOException;", "prepare failed."));
+-    n.class("Landroid/media/MediaRecorder;");
+-    for s in ["native_init", "native_setup", "native_reset", "native_finalize", "release", "setParameter", "setAudioSource", "setVideoSource", "setOutputFormat", "setAudioEncoder", "setVideoEncoder", "setVideoSize", "setVideoFrameRate", "setMaxDuration", "setMaxFileSize", "_setOutputFile", "getMaxAmplitude", "setPrivacySensitive", "isPrivacySensitive"] { n.n(s, |_, _| Ok(0)); }
+-    n.n("_prepare", |_, _| err("Ljava/io/IOException;", "prepare failed."));
+-    for s in ["start", "stop", "pause", "resume", "getSurface"] { n.n(s, |_, _| err("Ljava/lang/IllegalStateException;", "nothing is being recorded")); }
+     // no way to play what is locked: apps hear of no scheme, and those that want one all the same are told so
+     n.class("Landroid/media/MediaDrm;");
+     for s in ["native_init", "native_release", "isCryptoSchemeSupportedNative"] { n.n(s, |_, _| Ok(0)); }
 diff --git a/core/src/fw/gl.rs b/core/src/fw/gl.rs
 index 28c19a5..4f069fe 100644
 --- a/core/src/fw/gl.rs
@@ -273,20 +276,21 @@ index c0ef3ca..1c0cf00 100644
      }
  }
 diff --git a/core/src/fw/mod.rs b/core/src/fw/mod.rs
-index 3497dbd..33c0dbe 100644
+index 3497dbd..2071022 100644
 --- a/core/src/fw/mod.rs
 +++ b/core/src/fw/mod.rs
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
  pub mod anim;
  pub mod assets;
  pub mod audio;
++pub mod film;
 +pub mod mic;
 +pub mod camera;
 +pub mod sense;
  pub mod bits;
  pub mod codec;
  pub mod decoder;
-@@ -40,14 +43,14 @@ use std::rc::{Rc, Weak};
+@@ -40,14 +44,14 @@ use std::rc::{Rc, Weak};
  pub struct Fw {
      pub tv_offs: Option<[u32; 7]>, pub lanes: Vec<Rc<proxy::Lane>>, pub copies: Vec<proxy::Copy>, pub apks: Vec<(String, i64, Weak<res::Apk>)>, /* the framework with its words in all languages */ pub words: Option<Rc<res::Apk>>, /* resources that apps have made at run time */ pub made: Vec<&'static [u8]>, /* folders in APKs from which libraries are loaded */ pub inside: Vec<String>, pub loopers: Vec<os::Looper>, pub receivers: Vec<(u32, u32)>, pub frames: u32, /* handed to a SurfaceTexture: video */ pub pictures: u32,
      pub auto_seen: Set<MethodId>, /* threads that call in the name of another user */ pub callers: Vec<(u32, i32)>, pub synth: Map<ClassId, ClassId>, /* our own DEX file, and in it the class with all services */ pub own: (u32, ClassId), pub trim: bool, pub log_min: i32, /* for which version of Android the app was made */ pub target: i32, pub ram_mb: u32, /* mode for games: no limit for memory */ pub game: bool, /* the picture whose parts were wanted last */ pub look: Option<pict::Look>, pub ledger: ledger::Ledger, pub held: ledger::Held, /* pictures of OpenGL that filled the screen */ pub big: u32,
@@ -303,10 +307,11 @@ index 3497dbd..33c0dbe 100644
              face: None, locked: vec![], fonts: vec![], font_id: 0, axes: Default::default(), shaper: Shaper::default(), cuts: [None; 7], clusters: None, screen: Default::default(), surfs: vec![], gone: vec![], surf_id: 0, boards: vec![], stack: vec![], draw_ops: 0, chans: vec![], keys: vec![], seq: 0, cache_dir: String::new(), ui: Default::default(), pulse: Default::default(), web: Default::default(), cmds: vec![], fall: Default::default(), pkg: String::new(), robot: false, app_loader: 0, asked: vec![], bound: 0, zone: Default::default(), rules: None, inflated: Default::default() }
      }
  }
-@@ -110,6 +113,9 @@ pub fn register(n: &mut Nats) {
+@@ -110,6 +114,10 @@ pub fn register(n: &mut Nats) {
      anim::register(n);
      input::register(n);
      audio::register(n);
++    film::register(n);
 +    mic::register(n);
 +    camera::register(n);
 +    sense::register(n);
@@ -598,10 +603,15 @@ index cc68112..a5f19c0 100644
                      b -= 2;
                      pc = pc.add(3);
 diff --git a/core/src/lib.rs b/core/src/lib.rs
-index 808a3d6..1c75c95 100644
+index 808a3d6..e5c1716 100644
 --- a/core/src/lib.rs
 +++ b/core/src/lib.rs
-@@ -38,6 +38,8 @@ pub mod heap;
+@@ -34,10 +34,13 @@ pub mod gl;
+ pub mod h264;
+ pub mod h265;
+ pub mod video;
++pub mod aacenc;
+ pub mod heap;
  pub mod inflate;
  pub mod layouts;
  pub mod interp;
@@ -662,6 +672,18 @@ index 54ccf09..5c52153 100644
  /// A piece of the index. On a phone it is mapped from a file next to the database; here that file only has the right size.
  unsafe extern "C" fn f_map(f: *mut File, n: c_int, size: c_int, make: c_int, out: *mut *mut u64) -> c_int {
      let x = shm((*f).id);
+diff --git a/core/src/sound/mod.rs b/core/src/sound/mod.rs
+index 78469e6..4fa7420 100644
+--- a/core/src/sound/mod.rs
++++ b/core/src/sound/mod.rs
+@@ -42,6 +42,7 @@ pub fn open(s: &mut dyn Src, len: u64) -> Option<Box<dyn Decoder>> {
+         b"RIFF" | b"RF64" if &h[8..] == b"WAVE" => wav::Wav::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>),
+         b"fLaC" => flac::Flac::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>),
+         b"OggS" => vorbis::Vorbis::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>).or_else(|| opus::Opus::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>)),
++        [0xff, k, ..] if k & 0xf6 == 0xf0 => crate::fw::film::Adts::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>),
+         _ => mp3::Mp3::open(s, len).map(|d| Box::new(d) as Box<dyn Decoder>),
+     }
+ }
 diff --git a/core/src/vfs.rs b/core/src/vfs.rs
 index b37575a..d66e451 100644
 --- a/core/src/vfs.rs
@@ -768,10 +790,10 @@ index b37575a..d66e451 100644
      fn open(f: &mut Files) -> usize { (0..64).filter(|h| f.fs.fstat(*h).is_ok()).count() }
      /// Files that were sent with a message are closed when nobody takes them: because somebody just reads, or because the other side has gone.
 diff --git a/core/src/vm.rs b/core/src/vm.rs
-index 157f7eb..90f1e16 100644
+index 157f7eb..402ff63 100644
 --- a/core/src/vm.rs
 +++ b/core/src/vm.rs
-@@ -348,6 +348,13 @@ pub trait Host {
+@@ -348,6 +348,21 @@ pub trait Host {
      fn listening(&self) -> bool { false }
      /// 48 kHz stereo, just played.
      fn audio(&mut self, _pcm: &[i16]) {}
@@ -782,10 +804,18 @@ index 157f7eb..90f1e16 100644
 +    fn mic(&self) -> bool { false }
 +    /// Somebody records from now on, or nobody any more. What is heard comes through `Machine::heard`.
 +    fn listen(&mut self, _on: bool) {}
++    /// Pictures of this size are to become H.264 (width, height, bits and pictures a second). False: the host cannot do that. One film at a time.
++    fn film(&mut self, _w: u32, _h: u32, _bits: u32, _fps: u32) -> bool { false }
++    /// One more picture, four bytes a point, and its time in microseconds. False: it is left out, because the encoder is behind.
++    fn picture(&mut self, _px: &[u8], _stride: usize, _w: usize, _h: usize, _us: i64) -> bool { false }
++    /// The next one that is finished, with start codes: 1, its time, and whether it needs no other. 0: none yet; -1: there will be none any more; -2: it went wrong
++    fn coded(&mut self, _to: &mut Vec<u8>) -> (i32, i64, bool) { (-1, 0, false) }
++    /// No more pictures come. `now`: and nobody wants those that are not finished
++    fn cut(&mut self, _now: bool) {}
      /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
      fn web(&mut self, _cmd: &str) -> bool { false }
      /// The next thing it has said: the number of a page, and a message of the DevTools protocol.
-@@ -1109,6 +1116,8 @@ impl Vm {
+@@ -1109,6 +1124,8 @@ impl Vm {
                  if lead != 0 { pick = lead; if self.fr.then == 0 { self.fr.then = hint; } }
                  let other = pick;
                  if strict && !ahead { pick = self.first(loud, front, pick, now); }
@@ -794,6 +824,18 @@ index 157f7eb..90f1e16 100644
                  if lead != 0 && pick == lead { soon = soon.min(now + rest); }
                  if lead == 0 && pick != 0 && pick == other { self.vnow = self.vnow.max(least); }
              }
+diff --git a/core/src/zone.rs b/core/src/zone.rs
+index 72d8f85..4a5e540 100644
+--- a/core/src/zone.rs
++++ b/core/src/zone.rs
+@@ -43,6 +43,7 @@ pub fn offset(vm: &mut Vm, at: i64) -> i64 { here(vm, at).off }
+ /// Is there such a zone?
+ fn known(vm: &mut Vm, name: &str) -> bool { file(vm).is_some_and(|d| rules(d, name, 0).is_some()) }
+ fn rules(d: &[u8], name: &str, at: i64) -> Option<Zone> {
++    crate::mem::at(d, 0, 24);
+     let (index, data) = (n32(d, 12) as usize, n32(d, 16) as usize);
+     crate::mem::at(d, 0, data);
+     let e = d.get(index..data)?.chunks_exact(52).find(|e| e[..40].splitn(2, |c| *c == 0).next() == Some(name.as_bytes()))?;
 diff --git a/host/src/net.rs b/host/src/net.rs
 index 719e31d..74ee7ab 100644
 --- a/host/src/net.rs
@@ -889,7 +931,7 @@ index 653699c..e654e11 100644
      fn rename(&mut self, a: &str, b: &str) -> Result<(), i32> { let (a, b) = (self.resolve(a), self.resolve(b)); if Self::ro(&a) || Self::ro(&b) { return Err(30); } self.mem.rename(&a, &b) }
      fn map(&mut self, h: u32, off: u64, len: usize, write: bool, shared: bool) -> Result<*mut u8, i32> {
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..f14e2ee 100644
+index a48d0f5..1862103 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -905,7 +947,7 @@ index a48d0f5..f14e2ee 100644
  use tinydroid_core::gfx::geom::IRect;
  use tinydroid_core::machine::*;
  use tinydroid_core::vm::*;
-@@ -11,6 +16,20 @@ use tinydroid_core::vm::*;
+@@ -11,6 +16,26 @@ use tinydroid_core::vm::*;
  extern "C" {
      fn js_now() -> f64;
      fn js_wall() -> f64;
@@ -917,6 +959,12 @@ index a48d0f5..f14e2ee 100644
 +    fn js_mic() -> i32;
 +    /// And a camera?
 +    fn js_cam() -> i32;
++    /// The encoder for films (www/device.js): begin one, one more picture, how many bytes the next finished one has, take it (twice its time, and one more if it needs no other), and no more
++    fn js_film(w: u32, h: u32, bits: u32, fps: u32) -> i32;
++    fn js_film_add(p: *const u8, n: usize, stride: usize, w: usize, h: usize, us: f64) -> i32;
++    fn js_film_next() -> i32;
++    fn js_film_take(p: *mut u8) -> f64;
++    fn js_film_end(now: i32);
 +    /// Does the browser know Bluetooth?
 +    fn js_blue() -> i32;
 +    /// Does the browser multiply and add with one rounding?
@@ -926,7 +974,7 @@ index a48d0f5..f14e2ee 100644
      fn js_log(prio: i32, p: *const u8, n: usize);
      fn js_random(p: *mut u8, n: usize);
      fn js_event(p: *const u8, n: usize);
-@@ -31,7 +50,7 @@ extern "C" {
+@@ -31,7 +56,7 @@ extern "C" {
  }
  fn log(p: i32, s: &str) { unsafe { js_log(p, s.as_ptr(), s.len()) } }
  
@@ -935,7 +983,7 @@ index a48d0f5..f14e2ee 100644
  /// Linear memory minus what was never touched: parts of mapped files that
  /// nobody has read, the card table of address space without a heap, and
  /// stacks and buffers as far as nobody has written to them.
-@@ -42,10 +61,37 @@ impl Host for H {
+@@ -42,10 +67,47 @@ impl Host for H {
      fn turned(&mut self, w: i32, h: i32) { event(&format!("turned {w} {h}")) }
      fn listening(&self) -> bool { unsafe { SOUND } }
      fn audio(&mut self, pcm: &[i16]) { unsafe { js_audio(pcm.as_ptr(), pcm.len()) } }
@@ -943,6 +991,16 @@ index a48d0f5..f14e2ee 100644
 +    fn sense(&mut self, on: bool) { event(if on { "sense 1" } else { "sense 0" }) }
 +    fn mic(&self) -> bool { unsafe { js_mic() != 0 } }
 +    fn listen(&mut self, on: bool) { event(if on { "mic 1" } else { "mic 0" }) }
++    fn film(&mut self, w: u32, h: u32, bits: u32, fps: u32) -> bool { unsafe { js_film(w, h, bits, fps) != 0 } }
++    fn picture(&mut self, px: &[u8], stride: usize, w: usize, h: usize, us: i64) -> bool { unsafe { js_film_add(px.as_ptr(), px.len(), stride, w, h, us as f64) != 0 } }
++    fn coded(&mut self, to: &mut Vec<u8>) -> (i32, i64, bool) {
++        let n = unsafe { js_film_next() };
++        if n <= 0 { return (n, 0, false); }
++        to.resize(n as usize, 0);
++        let t = unsafe { js_film_take(to.as_mut_ptr()) } as i64;
++        (1, t >> 1, t & 1 != 0)
++    }
++    fn cut(&mut self, now: bool) { unsafe { js_film_end(now as i32) } }
      fn now(&self) -> u64 { (unsafe { js_now() } * 1e6) as u64 + 1_000_000_000 }
      fn wall_ms(&self) -> i64 { unsafe { js_wall() as i64 } }
      fn log(&mut self, p: i32, tag: &str, m: &str) { if p >= unsafe { LEVEL } { log(p, &format!("{tag}: {m}")); } }
@@ -973,7 +1031,7 @@ index a48d0f5..f14e2ee 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -55,6 +101,8 @@ static mut SOUND: bool = false;
+@@ -55,6 +117,8 @@ static mut SOUND: bool = false;
  pub extern "C" fn sound() { unsafe { SOUND = true } }
  static mut M: Option<Machine> = None;
  fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
@@ -982,7 +1040,7 @@ index a48d0f5..f14e2ee 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +124,26 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +140,26 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -1011,7 +1069,7 @@ index a48d0f5..f14e2ee 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +158,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +174,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -1021,7 +1079,7 @@ index a48d0f5..f14e2ee 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +170,88 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +186,88 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -1110,7 +1168,7 @@ index a48d0f5..f14e2ee 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +266,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +282,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -1130,7 +1188,7 @@ index a48d0f5..f14e2ee 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..9899296 100644
+index 3c12084..9d92986 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -1143,7 +1201,7 @@ index 3c12084..9899296 100644
  const APK = 100, STORE = 1000;   // sources below 100 are packs, then the user's APKs, then the store
  const src = {}, sync = new FileReaderSync(), dec = new TextDecoder(), enc = new TextEncoder();
 -let heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
-+let spot = '', hears = false, eye = null, pane = null, moves = false, pad = '', gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
++let spot = '', hears = false, eye = null, pane = null, moves = false, pad = '', gpu = null, net = null, web = null, film = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
  const chan = new MessageChannel();
 -chan.port1.onmessage = () => loop();
 +chan.port1.onmessage = () => { asked = false; loop(); };
@@ -1239,7 +1297,7 @@ index 3c12084..9899296 100644
    js_read: read,
    js_size: id => src[id] ? src[id].size : 0,
    js_store_new: () => { src[ids] = { size: 0, ext: [] }; return ids++; },
-@@ -115,12 +161,52 @@ const env = {
+@@ -115,12 +161,81 @@ const env = {
      s.size = Math.max(s.size, off + n);
      return n;
    },
@@ -1256,6 +1314,7 @@ index 3c12084..9899296 100644
 +  js_cam: () => cfg.cam ? 1 : 0,
 +  js_quick: () => cfg.quick === false ? 0 : 1,
 +  js_fused: fused,
++  js_film: filming, js_film_add: (p, n, stride, w, h, us) => film ? film.add(bytes(p, n), stride, w, h, us) : 0, js_film_next: () => film ? film.next() : -1, js_film_take: p => { const c = film.out.shift(); c.copyTo(bytes(p, c.byteLength)); return c.timestamp * 2 + (c.type === 'key' ? 1 : 0); }, js_film_end: now => film?.end(now),
 +  js_make: (p, n) => {
 +    try {
 +      const e = { m: mem, t: ex.__indirect_function_table }; for (const k in ex) if (k.startsWith('wj_')) e[k.slice(3)] = ex[k];
@@ -1291,10 +1350,38 @@ index 3c12084..9899296 100644
 +  return pane.getImageData(0, 0, w, h).data;
 +}
 +
++// ---- films ----
++// An app makes one: the browser has an encoder for H.264, which works on its own and hands over pictures some time later. Whoever waits asks for them (tinydroid.Recorder).
++function filming(w, h, bitrate, framerate) {
++  film?.end(1); film = null;
++  if (!self.VideoEncoder) return 0;
++  const f = { out: [], bad: false, over: false, key: -1e9 };
++  // the smallest level that this size fits into
++  const n = w * h, level = n <= 414720 ? '1e' : n <= 921600 ? '1f' : '28';
++  try {
++    f.enc = new VideoEncoder({ output: c => f.out.push(c), error: e => { f.bad = true; post({ log: 'film: ' + e, prio: 6 }); } });
++    f.enc.configure({ codec: 'avc1.42e0' + level, width: w, height: h, bitrate, framerate, latencyMode: 'realtime', avc: { format: 'annexb' } });
++  } catch (e) { post({ log: 'film: ' + e, prio: 6 }); return 0; }
++  f.add = (px, stride, codedWidth, codedHeight, timestamp) => {
++    if (f.bad || f.over || f.enc.state !== 'configured' || f.enc.encodeQueueSize > 3) return 0;
++    const v = new VideoFrame(px, { format: 'RGBX', codedWidth, codedHeight, timestamp, layout: [{ offset: 0, stride }] }), keyFrame = timestamp - f.key >= 1e6;
++    if (keyFrame) f.key = timestamp;
++    try { f.enc.encode(v, { keyFrame }); } finally { v.close(); }
++    return 1;
++  };
++  f.next = () => f.out.length ? f.out[0].byteLength : f.bad ? -2 : f.over ? -1 : 0;
++  f.end = now => {
++    if (now) { f.out.length = 0; f.over = true; if (f.enc.state !== 'closed') f.enc.close(); return; }
++    // what it still has comes out first
++    if (f.enc.state === 'configured') f.enc.flush().catch(() => { }).finally(() => { f.over = true; if (f.enc.state !== 'closed') f.enc.close(); }); else f.over = true;
++  };
++  film = f; return 1;
++}
++
  // ---- running ----
  function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); } saved = performance.now(); }
  function loop() {
-@@ -130,17 +216,97 @@ function loop() {
+@@ -130,17 +245,97 @@ function loop() {
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
    busy += performance.now() - t;
@@ -1315,8 +1402,8 @@ index 3c12084..9899296 100644
 +// what belongs to the app that has its turn: who it is, how big its screen is, the state of the files that it knows, its notifications, whether it goes on behind others, when it was heard
 +let who = {}, size = null, knows = 0, notes = new Set(), stays = false, loud = -1e9;
 +let edition = 0;                 // counts the states of the files
-+const hold = () => ({ who, ex, mem, gpu, net, web, hears, eye, moves, size, knows, notes, stays, loud });
-+const enter = a => { ({ who, ex, mem, gpu, net, web, hears, eye, moves, size, knows, notes, stays, loud } = a); };
++const hold = () => ({ who, ex, mem, gpu, net, web, film, hears, eye, moves, size, knows, notes, stays, loud });
++const enter = a => { ({ who, ex, mem, gpu, net, web, film, hears, eye, moves, size, knows, notes, stays, loud } = a); };
 +const works = a => a.stays || performance.now() - a.loud < 1500;
 +const refresh = () => { if (knows !== edition) { ex.others(...put([...apks].map(a => a[0] + ' ' + a[1]).join('\n'))); knows = edition; } };
 +// Do something in the place of another app.
@@ -1364,10 +1451,9 @@ index 3c12084..9899296 100644
 +  aside.set(path, a);
 +  // the one that was away longest goes first, but not one that has something to do
 +  while (aside.size > MOST || [...aside.values()].reduce((n, a) => n + a.mem.buffer.byteLength, 0) > ROOM && aside.size > 1) drop(([...aside].find(x => !works(x[1])) ?? [...aside][0])[0]);
-+  gpu = net = web = eye = null; hears = moves = false; notes = new Set(); who = {}; stop();
- }
--function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
-+function drop(path) { const a = aside.get(path); aside.delete(path); if (a) { a.gpu?.end(); a.net?.end(); a.web?.end(); if (a.on && a.hears) post({ event: 'mic 0' }); over(a); } }
++  gpu = net = web = film = eye = null; hears = moves = false; notes = new Set(); who = {}; stop();
++}
++function drop(path) { const a = aside.get(path); aside.delete(path); if (a) { a.gpu?.end(); a.net?.end(); a.web?.end(); a.film?.end(1); if (a.on && a.hears) post({ event: 'mic 0' }); over(a); } }
 +function goOn(path, how) {
 +  const a = aside.get(path); aside.delete(path);
 +  post({ starting: path });
@@ -1384,8 +1470,9 @@ index 3c12084..9899296 100644
 +  running = true; saved = performance.now();
 +  post({ booted: 0, ms: performance.now() - t, at: t, path });
 +  tellAside(); loop();
-+}
-+function stop() { over(hold()); who = {}; notes = new Set(); stays = false; loud = -1e9; clearTimeout(leaving); back = false; keep = true; if (hears) { hears = false; post({ event: 'mic 0' }); } look([0]); if (moves) { moves = false; post({ event: 'sense 0' }); } gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
+ }
+-function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
++function stop() { over(hold()); who = {}; notes = new Set(); stays = false; loud = -1e9; clearTimeout(leaving); back = false; keep = true; if (hears) { hears = false; post({ event: 'mic 0' }); } look([0]); if (moves) { moves = false; post({ event: 'sense 0' }); } gpu?.end(); net?.end(); web?.end(); film?.end(1); gpu = net = web = film = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
@@ -1395,7 +1482,7 @@ index 3c12084..9899296 100644
  }, 1000);
  async function fetchPack(i, tell) {
    const s = src[i]; if (s) return s;
-@@ -152,10 +318,12 @@ async function fetchPack(i, tell) {
+@@ -152,10 +347,12 @@ async function fetchPack(i, tell) {
  }
  // languages, time zone and clock of the browser
  function here() { const o = Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions(); return [navigator.languages.join(','), o.locale, o.timeZone, /h2[34]/.test(o.hourCycle) ? 24 : 12].join(' '); }
@@ -1411,7 +1498,7 @@ index 3c12084..9899296 100644
    post({ starting: path });
    if (k && !src[k]) await fetchPack(k, true);
    // the start reads hundreds of small pieces: do that from memory, then let go of it
-@@ -163,14 +331,19 @@ async function start(what) {
+@@ -163,14 +360,19 @@ async function start(what) {
    s0.buf ||= new Uint8Array(await s0.blob.arrayBuffer());
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
@@ -1433,7 +1520,7 @@ index 3c12084..9899296 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -188,23 +361,63 @@ const on = {
+@@ -188,23 +390,63 @@ const on = {
      await start(m.open || '');
      fetchPack(1);
    },
@@ -1450,8 +1537,7 @@ index 3c12084..9899296 100644
 -    if (old) delete src[old];
 -    apks.set(p, napk); src[napk++] = { size: m.file.size, blob: m.file };
 +    if ((m.files ?? [m.file]).some(f => /\.(apk|xapk|apks|apkm)$/i.test(f.name))) [...aside.keys()].forEach(drop);
-     if (running) save();
--    post({ added: p });
++    if (running) save();
 +    // several at once: the device starts anew only once
 +    const all = m.files ?? [m.file], app = f => /\.apk$/i.test(f.name) || BUNDLE.test(f.name), files = all.filter(app), paths = files.map(f => guest(f.name));
 +    // anything else goes to the downloads of the device, and the app in front stays there
@@ -1459,17 +1545,25 @@ index 3c12084..9899296 100644
 +    if (!files.length) { if (running) soon(); return; }
 +    files.forEach((f, i) => { const old = apks.get(paths[i]); if (old) delete src[old]; apks.set(paths[i], napk); src[napk++] = { size: f.size, blob: f }; post({ added: paths[i] }); });
 +    known = '';
-     await start('');
--    keepApk(p, m.file);
++    await start('');
 +    files.forEach((f, i) => { if (!BUNDLE.test(paths[i])) keepApk(paths[i], f); });
 +  },
 +  async remove(m) {
 +    [...aside.keys()].forEach(drop);
-+    if (running) save();
+     if (running) save();
+-    post({ added: p });
 +    const d = await root?.getDirectoryHandle('apk').catch(() => null);
 +    for (const p of m.paths) { delete src[apks.get(p)]; apks.delete(p); await d?.removeEntry(p.slice(10)).catch(() => { }); post({ event: 'removed ' + p }); }
-+    await start('');
-+  },
+     await start('');
+-    keepApk(p, m.file);
+   },
+-  async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
+-  touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
+-  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); loop(); } },
+-  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
+-  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
+-  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
+-  save() { if (running) save(); },
 +  async wipe() { [...aside.keys()].forEach(drop); stop(); owed = false; for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
 +  touch(m) { if (!running) return; tell(m); soon(); },
 +  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); soon(); } },
@@ -1498,14 +1592,7 @@ index 3c12084..9899296 100644
 +    let p = 0, w = 0, h = 0;
 +    if (m.bmp) { const d = sensor(m.bmp); m.bmp.close(); ({ w, h } = eye); p = ex.alloc(d.length); bytes(p, d.length).set(d); }
 +    ex.seen(p, w, h); soon();
-   },
--  async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
--  touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
--  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); loop(); } },
--  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
--  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
--  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
--  save() { if (running) save(); },
++  },
 +  save() { if (running) save(); if (owed) toDisk(); },
    sound() { heard = true; if (running) ex.sound(); },
  };

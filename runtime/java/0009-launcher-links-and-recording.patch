@@ -1,0 +1,412 @@
+diff --git a/apps/home/src/id/tinydroid/home/Home.java b/apps/home/src/id/tinydroid/home/Home.java
+index 1c9ab7e..d147e22 100644
+--- a/apps/home/src/id/tinydroid/home/Home.java
++++ b/apps/home/src/id/tinydroid/home/Home.java
+@@ -18,73 +18,57 @@ import tinydroid.Sys;
+ 
+ import static tinydroid.Sys.tr;
+ 
+-/** The home screen: a clock, what the whole system costs, and the apps. */
++/** The home screen: the apps, and below them the files, a way to open another APK, and the settings. What time it is and how much memory is in use stands in the bar above. */
+ public class Home extends Activity {
+     final Handler h = new Handler(Looper.getMainLooper());
+     final List<Apps.App> apps = new ArrayList<>();
+     final Map<String, Bitmap> icons = new HashMap<>();
+     int waiting, seen;
+-    Grid grid;
+-    TextView clock, date, used;
++    Tiles grid;
+     int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+ 
+-    TextView text(float sp, int color, String font) { TextView t = new TextView(this); t.setTextSize(sp); t.setTextColor(color); t.setTypeface(Typeface.create(font, 0)); t.setIncludeFontPadding(false); return t; }
+-
+     @Override protected void onCreate(Bundle b) {
+         super.onCreate(b);
+         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+         LinearLayout root = new LinearLayout(this);
+-        // a device that lies has the clock beside the apps and not above them
+-        boolean lies = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+-        root.setOrientation(lies ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+-        root.setBackground(new Clouds(getResources().getDisplayMetrics().density));
+-        LinearLayout top = new LinearLayout(this);
+-        top.setOrientation(LinearLayout.VERTICAL);
+-        top.setPadding(dp(24), dp(60), dp(24), 0);
+-        clock = text(68, Color.WHITE, "sans-serif-light");
+-        date = text(16, 0xffdbe8ff, "sans-serif");
+-        top.addView(clock);
+-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2); lp.topMargin = dp(6);
+-        top.addView(date, lp);
+-        root.addView(top, lies ? new LinearLayout.LayoutParams(dp(250), -1) : new LinearLayout.LayoutParams(-1, dp(236)));
+-
+-        LinearLayout sheet = new LinearLayout(this);
+-        sheet.setOrientation(LinearLayout.VERTICAL);
+-        GradientDrawable g = new GradientDrawable();
+-        g.setColor(Color.WHITE);
+-        float r = dp(26);
+-        g.setCornerRadii(lies ? new float[] { r, r, 0, 0, 0, 0, r, r } : new float[] { r, r, r, r, 0, 0, 0, 0 });
+-        sheet.setBackground(g);
+-        sheet.setPadding(dp(12), dp(lies ? 34 : 18), dp(12), 0);
+-        used = text(24, 0xff0b2a6f, "sans-serif-medium");
+-        used.setPadding(dp(12), 0, dp(12), dp(10));
+-        sheet.addView(used);
+-        grid = new Grid(this);
+-        sheet.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
+-        root.addView(sheet, lies ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
++        root.setOrientation(LinearLayout.VERTICAL);
++        // the navy of the page around the device
++        root.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] { 0xff0b1020, 0xff131c3c }));
++        ScrollView all = new ScrollView(this);
++        all.setVerticalScrollBarEnabled(false); all.setClipToPadding(false); all.setPadding(dp(8), dp(40), dp(8), dp(8)); all.setFocusable(false);
++        all.addView(grid = new Tiles(this) {
++            int count() { return apps.size() + waiting; }
++            String name(int i) { return i < apps.size() ? apps.get(i).label : tr("Installing"); }
++            void face(Canvas c, int i) { if (i < apps.size()) icon(c, apps.get(i)); else dots(c); }
++            void open(int i) { if (i < apps.size()) Home.this.open(apps.get(i)); }
++            void more(int i) { if (i < apps.size()) menu(apps.get(i)); }
++        });
++        root.addView(all, new LinearLayout.LayoutParams(-1, 0, 1));
++        View line = new View(this); line.setBackgroundColor(LINE);
++        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, 1); lp.setMargins(dp(24), 0, dp(24), 0);
++        root.addView(line, lp);
++        // these three are always at hand, however many apps there are
++        Tiles own = new Tiles(this) {
++            int count() { return 3; }
++            int columns(int w) { return 3; }
++            int high() { return dp(100); }
++            String name(int i) { return tr(i == 0 ? "Files" : i == 1 ? "Open APK" : "Settings"); }
++            void face(Canvas c, int i) { if (i == 0) files(c); else if (i == 1) plus(c); else knobs(c); }
++            void open(int i) { if (i == 1) Sys.host("pick"); else startActivity(new Intent().setClassName(getPackageName(), "id.tinydroid.home." + (i == 0 ? "Files" : "Settings"))); }
++            void more(int i) { open(i); }
++        };
++        own.setPadding(dp(24), dp(4), dp(24), 0);
++        root.addView(own, new LinearLayout.LayoutParams(-1, -2));
+         setContentView(root);
+         reload();
+     }
+ 
+-    @Override protected void onResume() { super.onResume(); h.post(tick); h.post(meter); h.postDelayed(stats, Stats.untold() ? 200 : 1500); }
+-    @Override protected void onPause() { super.onPause(); h.removeCallbacks(tick); h.removeCallbacks(meter); h.removeCallbacks(stats); }
++    @Override protected void onResume() { super.onResume(); h.post(news); h.postDelayed(stats, Stats.untold() ? 200 : 1500); }
++    @Override protected void onPause() { super.onPause(); h.removeCallbacks(news); h.removeCallbacks(stats); }
+     @Override public void onBackPressed() { }
+ 
+-    final Runnable tick = new Runnable() { public void run() {
+-        Date d = new Date();
+-        // without the part of the day, which is plain to see
+-        clock.setText(android.text.format.DateFormat.getTimeFormat(Home.this).format(d).replaceAll("[^\\p{Nd}:.]+", ""));
+-        Locale l = getResources().getConfiguration().getLocales().get(0);
+-        date.setText(new java.text.SimpleDateFormat(android.text.format.DateFormat.getBestDateTimePattern(l, "EEEEdMMMMy"), l).format(d));
+-        h.postDelayed(this, 60_000 - System.currentTimeMillis() % 60_000 + 20);
+-    } };
+-    final Runnable meter = new Runnable() { int last = -1; public void run() {
+-        if (seen != Apps.turn && waiting == 0) reload();
+-        long[] m = Sys.memory();
+-        int mb = Math.round((m[1] != 0 ? m[1] : m[0]) / 1024f);
+-        if (mb != last) { last = mb; used.setText(mb + " MB RAM"); }
+-        h.postDelayed(this, 2000);
+-    } };
++    /** Apps come and go while this is on the screen. */
++    final Runnable news = new Runnable() { public void run() { if (seen != Apps.turn && waiting == 0) reload(); h.postDelayed(this, 2000); } };
+ 
+     private AlertDialog notice;
+     /** Says once that statistics are sent, and where it is written what is in them and how to turn them off. Nothing goes out before somebody has closed it. It comes early, before a finger is on its way to an app. */
+@@ -114,12 +98,6 @@ public class Home extends Activity {
+         apps.clear();
+         seen = Apps.turn;
+         for (Apps.App a : Apps.list()) if (!a.home && !a.main.isEmpty()) apps.add(a);
+-        // the file manager and the settings are parts of this app
+-        for (String[] x : new String[][] { { "/files", "Files", tr("Files") }, { "/settings", "Settings", tr("Settings") } }) {
+-            Apps.App f = new Apps.App();
+-            f.file = x[0]; f.pkg = getPackageName(); f.main = "id.tinydroid.home." + x[1]; f.label = x[2]; f.version = "";
+-            apps.add(f);
+-        }
+         apps.sort((x, y) -> x.label.compareToIgnoreCase(y.label));
+         final List<String> w = Apps.fresh();
+         waiting = w.size();
+@@ -131,122 +109,123 @@ public class Home extends Activity {
+     /** What apps are called in the language that the device speaks now: they are asked once more, one after the other, and keep their old names until then. */
+     void names() {
+         final List<String> l = new ArrayList<>();
+-        for (Apps.App a : apps) if (!own(a) && !a.named) l.add(a.file);
++        for (Apps.App a : apps) if (!a.named) l.add(a.file);
+         if (l.isEmpty() || Apps.tongues().equals(asked)) return;
+         asked = Apps.tongues();
+         new Thread(() -> { for (String f : l) Apps.add(f); h.post(this::reload); }, "names").start();
+     }
+     void open(Apps.App a) { startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(a.pkg, a.main)); }
+-    static boolean own(Apps.App a) { return a.file.equals("/files") || a.file.equals("/settings"); }
+     void menu(Apps.App a) {
+-        if (own(a)) { open(a); return; }
+         final List<String> l = new ArrayList<>();
+         l.add(tr("Open"));
+         l.add(tr("Clear data"));
+         if (!a.system) l.add(tr("Uninstall"));
+-        new AlertDialog.Builder(this).setTitle(a.label + " " + a.version).setItems(l.toArray(new String[0]), (d, i) -> {
++        new AlertDialog.Builder(this).setTitle(a.label + " " + a.version + (a.ram() > 0 ? "  ·  " + Math.round(a.ram() / 1024f) + " MB" : "")).setItems(l.toArray(new String[0]), (d, i) -> {
+             if (i == 0) open(a); else if (i == 1) { Apps.clear(a); Toast.makeText(this, tr("Cleared the data of {0}", a.label), 0).show(); } else { Apps.remove(a); reload(); }
+         }).show();
+     }
+ 
+-    /** Four columns of apps, drawn by one view. */
+-    class Grid extends ScrollView {
+-        final Cells c;
+-        Grid(Context x) { super(x); setVerticalScrollBarEnabled(false); c = new Cells(x); addView(c, new FrameLayout.LayoutParams(-1, -2)); }
+-        void fill() { c.requestLayout(); c.invalidate(); }
+-    }
+-    class Cells extends View {
+-        final Paint p = new Paint(3), t = new Paint(1), s = new Paint(1);
+-        final Rect src = new Rect(); final RectF dst = new RectF();
+-        final int H = dp(100); int down = -1;
+-        final Runnable hold = new Runnable() { public void run() { if (down >= 0 && down < apps.size()) { int k = down; down = -1; invalidate(); menu(apps.get(k)); } } };
+-        Cells(Context x) { super(x); t.setTextSize(dp(12.5f)); t.setColor(0xff17233d); t.setTextAlign(Paint.Align.CENTER); s.setTextSize(dp(11)); s.setColor(0xff5b6b8a); s.setTextAlign(Paint.Align.CENTER); setContentDescription(tr("Apps")); }
++    static final int LINE = 0x24b9c6ee, TILE = 0xff1b2547, BLUE = 0xff2747ff, LIGHT = 0xffdfe6fb;
++
++    /** Tiles with a name below, as many beside each other as there is room for, drawn by one view. A finger, a mouse or the arrow keys choose one. */
++    abstract class Tiles extends View {
++        final Paint p = new Paint(3), t = new Paint(1);
++        final RectF at = new RectF();
++        final float S = dp(56), R = dp(15);
++        int down = -1, sel = -1;
++        final Runnable hold = () -> { int k = down; down = -1; invalidate(); if (k >= 0 && k < count()) more(k); };
++        abstract int count(); abstract String name(int i); abstract void face(Canvas c, int i); abstract void open(int i); abstract void more(int i);
++        int columns(int w) { return Math.max(3, w / dp(84)); }
++        int high() { return dp(108); }
++        Tiles(Context x) { super(x); t.setTextSize(dp(12)); t.setTypeface(Typeface.create("sans-serif", 0)); t.setColor(LIGHT); t.setTextAlign(Paint.Align.CENTER); setFocusable(true); setDefaultFocusHighlightEnabled(false); setContentDescription(tr("Apps")); }
++        void fill() { requestLayout(); invalidate(); }
++        private int inner() { return getWidth() - getPaddingLeft() - getPaddingRight(); }
+         /** The first one is on the right where one reads from there. */
+         private boolean back() { return getLayoutDirection() == LAYOUT_DIRECTION_RTL; }
+-        int count() { return apps.size() + waiting + 1; }
+-        @Override protected void onMeasure(int w, int hh) { setMeasuredDimension(MeasureSpec.getSize(w), (count() + 3) / 4 * H + dp(8)); }
++        @Override protected void onMeasure(int w, int hh) { int k = columns(MeasureSpec.getSize(w) - getPaddingLeft() - getPaddingRight()); setMeasuredDimension(MeasureSpec.getSize(w), (count() + k - 1) / k * high() + getPaddingTop() + getPaddingBottom()); }
+         @Override protected void onDraw(Canvas c) {
+-            int w = getWidth() / 4, i56 = dp(56);
++            int k = columns(inner()); float w = inner() / (float) k;
+             for (int i = 0; i < count(); i++) {
+-                int x = (back() ? 3 - i % 4 : i % 4) * w, y = i / 4 * H, cx = x + w / 2, top = y + dp(8);
+-                dst.set(cx - i56 / 2f, top, cx + i56 / 2f, top + i56);
+-                if (i == down) { p.setColor(0x14000000); c.drawRoundRect(x + dp(2), y + dp(2), x + w - dp(2), y + H - dp(4), dp(14), dp(14), p); }
+-                String n, m = "";
+-                if (i < apps.size()) {
+-                    Apps.App a = apps.get(i);
+-                    n = a.label;
+-                    int r = a.ram();
+-                    if (r > 0) m = Math.round(r / 1024f) + " MB";
+-                    if (own(a)) { if (a.file.equals("/files")) files(c); else knobs(c); c.drawText(n, cx, top + i56 + dp(17), t); continue; }
+-                    Bitmap b = icons.get(a.pkg);
+-                    if (b == null) { b = a.icon(); if (b != null) icons.put(a.pkg, b); }
+-                    p.setColor(0xff000000);
+-                    if (b != null) c.drawBitmap(b, null, dst, p); else { p.setColor(0xffd5e3fb); c.drawRoundRect(dst, dp(14), dp(14), p); }
+-                } else {
+-                    boolean add = i == count() - 1;
+-                    n = add ? tr("Open APK") : tr("Installing");
+-                    p.setColor(add ? 0xffe4edfc : 0xffd5e3fb);
+-                    c.drawRoundRect(dst, dp(16), dp(16), p);
+-                    p.setColor(0xff1f57c3);
+-                    float q = dp(2.2f) / 2f, k = dp(11), cy = top + i56 / 2f;
+-                    if (add) { c.drawRoundRect(cx - k, cy - q, cx + k, cy + q, q, q, p); c.drawRoundRect(cx - q, cy - k, cx + q, cy + k, q, q, p); }
+-                    else for (int j = -1; j <= 1; j++) c.drawCircle(cx + j * dp(10), cy, dp(3), p);
+-                }
+-                c.drawText(fit(n, w - dp(6)), cx, top + i56 + dp(17), t);
+-                if (!m.isEmpty()) c.drawText(m, cx, top + i56 + dp(31), s);
++                float x = getPaddingLeft() + (back() ? k - 1 - i % k : i % k) * w, y = getPaddingTop() + i / k * high(), cx = x + w / 2, top = y + dp(10);
++                at.set(cx - S / 2, top, cx + S / 2, top + S);
++                boolean keys = i == sel && isFocused();
++                c.save();
++                if (i == down) c.scale(.94f, .94f, at.centerX(), at.centerY());
++                face(c, i);
++                if (i == down) { p.setColor(0x40000000); c.drawRoundRect(at, R, R, p); }
++                c.restore();
++                if (keys) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(2)); p.setColor(-1); float o = dp(4); c.drawRoundRect(at.left - o, at.top - o, at.right + o, at.bottom + o, R + o, R + o, p); p.setStyle(Paint.Style.FILL); }
++                String[] n = lines(name(i), w - dp(6));
++                for (int j = 0; j < n.length; j++) c.drawText(n[j], cx, at.bottom + dp(18 + 14 * j), t);
+             }
+         }
+-        /** A folder in the colours of the clouds */
+-        void files(Canvas c) {
+-            float x = dst.left, y = dst.top, z = dst.width();
+-            p.setColor(0xff0b2a6f); c.drawRoundRect(dst, dp(15), dp(15), p);
+-            p.setColor(0xff5a91e4); c.drawRoundRect(x + z * .22f, y + z * .27f, x + z * .52f, y + z * .5f, z * .05f, z * .05f, p);
+-            p.setColor(0xffe9f2ff); c.drawRoundRect(x + z * .22f, y + z * .35f, x + z * .78f, y + z * .72f, z * .06f, z * .06f, p);
++        /** A name takes two lines if it has to: between words, or what is left of it. */
++        private String[] lines(String n, float w) {
++            if (t.measureText(n) <= w) return new String[] { n };
++            int k = t.breakText(n, true, w, null), s = n.lastIndexOf(' ', k);
++            return s <= 0 ? new String[] { fit(n, w) } : new String[] { n.substring(0, s), fit(n.substring(s + 1), w) };
++        }
++        private String fit(String n, float w) { return t.measureText(n) <= w ? n : n.substring(0, t.breakText(n, true, w - t.measureText("…"), null)).trim() + "…"; }
++
++        // ---- what is on a tile ----
++        private void tile(Canvas c, int color) { p.setColor(color); c.drawRoundRect(at, R, R, p); }
++        private void bar(Canvas c, float l, float t, float r, float b, float q) { float z = S, x = at.left, y = at.top; c.drawRoundRect(x + z * l, y + z * t, x + z * r, y + z * b, z * q, z * q, p); }
++        /** Icons that fill their place stay as they are. Others, from the time when each had a shape of its own, lie on a light tile, so all of them stand in one line. */
++        void icon(Canvas c, Apps.App a) {
++            Bitmap b = icons.get(a.pkg);
++            if (b == null) { b = a.icon(); if (b == null) { tile(c, TILE); return; } icons.put(a.pkg, b); }
++            int w = b.getWidth() - 1, h = b.getHeight() - 1;
++            boolean full = true;
++            for (int[] q : new int[][] { { w / 2, 1 }, { w / 2, h - 1 }, { 1, h / 2 }, { w - 1, h / 2 } }) full &= b.getPixel(q[0], q[1]) >>> 24 > 200;
++            if (!full) tile(c, 0xfff4f6fc);
++            c.save();
++            if (full) { Path o = new Path(); o.addRoundRect(at, R, R, Path.Direction.CW); c.clipPath(o); }
++            float in = full ? 0 : S * .13f;
++            p.setColor(0xff000000); c.drawBitmap(b, null, new RectF(at.left + in, at.top + in, at.right - in, at.bottom - in), p);
++            c.restore();
+         }
+-        /** Three sliders */
++        void dots(Canvas c) { tile(c, TILE); p.setColor(LIGHT); for (int j = -1; j <= 1; j++) c.drawCircle(at.centerX() + j * dp(10), at.centerY(), dp(2.5f), p); }
++        void files(Canvas c) { tile(c, TILE); p.setColor(0xff8fa3e8); bar(c, .23f, .28f, .5f, .5f, .05f); p.setColor(LIGHT); bar(c, .23f, .36f, .77f, .72f, .06f); }
++        void plus(Canvas c) { tile(c, BLUE); p.setColor(-1); bar(c, .27f, .475f, .73f, .525f, .025f); bar(c, .475f, .27f, .525f, .73f, .025f); }
+         void knobs(Canvas c) {
+-            float x = dst.left, y = dst.top, z = dst.width(), h = z * .035f;
+-            p.setColor(0xff0b2a6f); c.drawRoundRect(dst, dp(15), dp(15), p);
+-            float[] at = { .62f, .38f, .55f };
+-            for (int i = 0; i < 3; i++) {
+-                float v = y + z * (.3f + .2f * i), k = x + z * at[i];
+-                p.setColor(0xff5a91e4); c.drawRoundRect(x + z * .22f, v - h, x + z * .78f, v + h, h, h, p);
+-                p.setColor(0xffe9f2ff); c.drawCircle(k, v, z * .075f, p);
+-            }
++            tile(c, TILE);
++            float[] k = { .62f, .38f, .55f };
++            for (int i = 0; i < 3; i++) { float v = .31f + .19f * i; p.setColor(0xff8fa3e8); bar(c, .23f, v - .02f, .77f, v + .02f, .02f); p.setColor(LIGHT); c.drawCircle(at.left + S * k[i], at.top + S * v, S * .07f, p); }
++        }
++
++        // ---- whoever uses them ----
++        private int find(MotionEvent e) {
++            int k = columns(inner()); float w = inner() / (float) k, x = e.getX() - getPaddingLeft(), y = e.getY() - getPaddingTop();
++            if (x < 0 || x >= inner() || y < 0) return -1;
++            int n = (int) (x / w), i = (int) (y / high()) * k + (back() ? k - 1 - n : n);
++            return i < count() ? i : -1;
+         }
+-        String fit(String n, float w) { if (t.measureText(n) <= w) return n; int k = t.breakText(n, true, w - t.measureText("…"), null); return n.substring(0, k).trim() + "…"; }
+         @Override public boolean onTouchEvent(MotionEvent e) {
+-            int i = (int) (e.getY() / H) * 4 + Math.min(3, (int) ((back() ? getWidth() - 1 - e.getX() : e.getX()) * 4 / getWidth()));
+             switch (e.getAction()) {
+-                case MotionEvent.ACTION_DOWN: down = i < count() ? i : -1; h.postDelayed(hold, ViewConfiguration.getLongPressTimeout()); invalidate(); return true;
+-                case MotionEvent.ACTION_UP: h.removeCallbacks(hold); if (down == i && i >= 0) { if (i < apps.size()) open(apps.get(i)); else if (i == count() - 1) Sys.host("pick"); } down = -1; invalidate(); return true;
+-                case MotionEvent.ACTION_CANCEL: h.removeCallbacks(hold); down = -1; invalidate(); return true;
++                case MotionEvent.ACTION_DOWN: down = find(e); if (down >= 0) h.postDelayed(hold, ViewConfiguration.getLongPressTimeout()); break;
++                case MotionEvent.ACTION_UP: { h.removeCallbacks(hold); int i = down; down = -1; if (i >= 0 && i == find(e)) open(i); break; }
++                case MotionEvent.ACTION_CANCEL: h.removeCallbacks(hold); down = -1; break;
++                default: return true;
+             }
++            invalidate();
+             return true;
+         }
+-    }
+-    /** Mega mendung, the layered clouds of Cirebon batik: a few circles, no bitmap. */
+-    static class Clouds extends Drawable {
+-        static final int[] C = { 0xff113585, 0xff1a49a8, 0xff2c66cb, 0xff5a91e4, 0xff9dc2f5, 0xffe9f2ff };
+-        // cloud: centre x, y and size, then puffs: dx, dy, r
+-        static final float[][] K = { { 306, 66, 0.95f, 0, 0, 16, 20, -7, 20, 44, 2, 15, -22, 5, 11, 64, 8, 8 }, { 372, 158, 0.8f, 0, 0, 20, -26, 8, 14, -46, 12, 9, 20, -12, 22 }, { 14, 232, 1f, 0, 0, 24, 30, -10, 18, 54, 2, 14, 74, 9, 8 }, { 222, 214, 0.75f, 0, 0, 18, 26, 6, 13, -26, 6, 13, 44, 12, 7, -46, 11, 8 } };
+-        final Paint p = new Paint(1); final float d;
+-        Clouds(float d) { this.d = d; }
+-        @Override public void draw(Canvas c) {
+-            c.drawColor(0xff0b2a6f);
+-            c.save();
+-            c.clipRect(0, 0, getBounds().width(), 270 * d);
+-            // the clock stands on the other side then
+-            if (getLayoutDirection() == View.LAYOUT_DIRECTION_RTL) c.scale(-1, 1, getBounds().width() / 2f, 0);
+-            for (float[] k : K) for (int l = 0; l < C.length; l++) {
+-                p.setColor(C[l]);
+-                float out = (C.length - 1 - l) * 5.5f;
+-                for (int i = 3; i < k.length; i += 3) c.drawCircle((k[0] + k[i] * k[2]) * d, (k[1] + k[i + 1] * k[2]) * d, (k[i + 2] * k[2] + out) * d, p);
++        @Override protected void onFocusChanged(boolean on, int from, Rect r) { super.onFocusChanged(on, from, r); if (on) sel = from == FOCUS_UP ? count() - 1 : sel < 0 || sel >= count() ? 0 : sel; invalidate(); }
++        @Override public boolean onKeyDown(int key, KeyEvent e) {
++            int k = columns(inner()), side = back() ? -1 : 1, to = sel;
++            switch (key) {
++                case KeyEvent.KEYCODE_DPAD_LEFT: to -= side; break;
++                case KeyEvent.KEYCODE_DPAD_RIGHT: to += side; break;
++                case KeyEvent.KEYCODE_DPAD_UP: to -= k; break;
++                case KeyEvent.KEYCODE_DPAD_DOWN: to += k; if (to >= count() && sel / k < (count() - 1) / k) to = count() - 1; break;
++                case KeyEvent.KEYCODE_ENTER: case KeyEvent.KEYCODE_DPAD_CENTER: if (sel >= 0 && sel < count()) open(sel); return true;
++                default: return super.onKeyDown(key, e);
+             }
+-            c.restore();
++            // beyond the first and the last row somebody else is next
++            if (to < 0 || to >= count()) return super.onKeyDown(key, e);
++            sel = to; invalidate();
++            int y = getPaddingTop() + sel / k * high(); requestRectangleOnScreen(new Rect(0, y, getWidth(), y + high()));
++            return true;
+         }
+-        @Override public void setAlpha(int a) { }
+-        @Override public void setColorFilter(ColorFilter f) { }
+-        @Override public int getOpacity() { return PixelFormat.OPAQUE; }
+     }
+ }
+diff --git a/java/tinydroid/Apps.java b/java/tinydroid/Apps.java
+index e720546..15eb7cf 100644
+--- a/java/tinydroid/Apps.java
++++ b/java/tinydroid/Apps.java
+@@ -90,22 +90,34 @@ public final class Apps {
+     static final class Door { App app; String name, label; }
+     /** The filters for things that are sent or opened lie next to what else is known about an app, read when somebody shares. */
+     private static void doors(String file, PackageParser.Package p) {
++        doors(file, p, ".act", i -> i.hasAction(Intent.ACTION_SEND) || i.hasAction(Intent.ACTION_SEND_MULTIPLE) || i.hasAction(Intent.ACTION_EDIT) || i.hasAction(Intent.ACTION_VIEW) && (i.countDataSchemes() == 0 || i.hasDataScheme("content") || i.hasDataScheme("file")));
++        doors(file, p, LINKS, i -> { if (i.hasAction(Intent.ACTION_VIEW)) for (int k = 0; k < i.countDataSchemes(); k++) if (own(i.getDataScheme(k))) return true; return false; });
++    }
++    /** Where the filters for links like example:// lie */
++    private static final String LINKS = ".url";
++    /** Is this a kind of link that an app may have for itself? Pages are for the browser. */
++    private static boolean own(String scheme) { return scheme != null && !scheme.equals("http") && !scheme.equals("https") && !scheme.equals("content") && !scheme.equals("file"); }
++    private static void doors(String file, PackageParser.Package p, String end, java.util.function.Predicate<IntentFilter> which) {
+         android.os.Parcel q = android.os.Parcel.obtain();
+         ArrayList<Object[]> l = new ArrayList<>();
+-        for (PackageParser.Activity x : p.activities) for (IntentFilter i : x.intents) if (x.info.enabled && i.hasCategory(Intent.CATEGORY_DEFAULT) && (i.hasAction(Intent.ACTION_SEND) || i.hasAction(Intent.ACTION_SEND_MULTIPLE) || i.hasAction(Intent.ACTION_EDIT) || i.hasAction(Intent.ACTION_VIEW) && (i.countDataSchemes() == 0 || i.hasDataScheme("content") || i.hasDataScheme("file")))) l.add(new Object[] { x, i });
++        for (PackageParser.Activity x : p.activities) for (IntentFilter i : x.intents) if (x.info.enabled && i.hasCategory(Intent.CATEGORY_DEFAULT) && which.test(i)) l.add(new Object[] { x, i });
+         q.writeInt(l.size());
+         for (Object[] o : l) { PackageParser.Activity x = (PackageParser.Activity) o[0]; q.writeString(x.info.name); q.writeString(x.info.nonLocalizedLabel == null ? "" : x.info.nonLocalizedLabel.toString()); ((IntentFilter) o[1]).writeToParcel(q, 0); }
+-        write(new File(DIR, key(file) + ".act"), q.marshall());
++        write(new File(DIR, key(file) + end), q.marshall());
+         q.recycle();
+     }
+     /** Components of other apps that take this; `name` is what the data is called. */
+     static List<Door> doors(Intent i, String type, String name) {
+-        ArrayList<Door> l = new ArrayList<>();
+         String act = String.valueOf(i.getAction());
+-        android.net.Uri u = act.startsWith(Intent.ACTION_SEND) ? null : android.net.Uri.parse("content://" + Store.DOCS + "/document/primary%3A" + android.net.Uri.encode(name));
++        return doors(i, act, type, act.startsWith(Intent.ACTION_SEND) ? null : android.net.Uri.parse("content://" + Store.DOCS + "/document/primary%3A" + android.net.Uri.encode(name)), ".act");
++    }
++    /** Activities of other apps for a link of a kind that they have for themselves: example://that */
++    static List<Door> links(Intent i, String type) { return Intent.ACTION_VIEW.equals(i.getAction()) && own(i.getScheme()) ? doors(i, i.getAction(), type, i.getData(), LINKS) : new ArrayList<>(); }
++    private static List<Door> doors(Intent i, String act, String type, android.net.Uri u, String end) {
++        ArrayList<Door> l = new ArrayList<>();
+         for (App a : list()) {
+-            if (a.home || a.pkg.equals(Pm.get().app.packageName)) continue;
+-            File f = new File(DIR, key(a.file) + ".act");
++            if (a.home || a.pkg.equals(Pm.get().app.packageName) || end.equals(LINKS) && i.getPackage() != null && !i.getPackage().equals(a.pkg)) continue;
++            File f = new File(DIR, key(a.file) + end);
+             android.os.Parcel p = android.os.Parcel.obtain();
+             try {
+                 if (!f.exists()) doors(a.file, new PackageParser().parsePackage(new File(a.file), 0));
+@@ -117,7 +129,7 @@ public final class Apps {
+                     IntentFilter x = IntentFilter.CREATOR.createFromParcel(p);
+                     boolean twice = false;
+                     for (Door o : l) twice |= o.app == a && o.name.equals(d.name);
+-                    if (!twice && x.match(act, type, u == null ? null : "content", u, null, "tinydroid") >= 0) l.add(d);
++                    if (!twice && x.match(act, type, u == null ? null : u.getScheme(), u, end.equals(LINKS) ? i.getCategories() : null, "tinydroid") >= 0) l.add(d);
+                 }
+             } catch (Exception e) { android.util.Log.w("tinydroid", "filters of " + a.pkg + ": " + e); } finally { p.recycle(); }
+         }
+@@ -243,7 +255,7 @@ public final class Apps {
+     /** What is known about a file is not true any more. */
+     static void forget(App a) { lost(a.file); }
+     /** What is known about an app that is not there any more, or not as it was */
+-    static void lost(String file) { for (String e : new String[] { ".txt", ".png", ".ram", ".end", ".act", ".from" }) new File(DIR, key(file) + e).delete(); }
++    static void lost(String file) { for (String e : new String[] { ".txt", ".png", ".ram", ".end", ".act", LINKS, ".from" }) new File(DIR, key(file) + e).delete(); }
+     public static void remove(App a) {
+         clear(a);
+         rm(new File("/data/app-lib/" + a.pkg));
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index 7dcf21a..8f9c313 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -432,6 +432,8 @@ public abstract class Pm extends IPackageManager.Stub {
+         // pages of the Play Store, for apps that ask first whether anybody shows them
+         if (l.isEmpty() && Install.play(i) != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen("tinydroid.Install"); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
+         if (l.isEmpty() || Intent.ACTION_MAIN.equals(i.getAction())) if (sees()) others(i, l);
++        // links that another app has for itself lead there: a page to log in, or to pay
++        if (l.isEmpty() && i.getComponent() == null && app != null) for (Apps.Door d : Apps.links(i, type)) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(d.app); r.activityInfo.name = d.name; r.activityInfo.nonLocalizedLabel = r.nonLocalizedLabel = d.label; r.match = 0x208000; r.isDefault = true; l.add(r); }
+         // pages are for the browser of the computer: whoever looks for one before he opens a page finds it
+         if (l.isEmpty() && Intent.ACTION_VIEW.equals(i.getAction()) && i.getComponent() == null && (i.getPackage() == null || i.getPackage().equals("android")) && ("https".equals(i.getScheme()) || "http".equals(i.getScheme()))) {
+             ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(WEB); r.activityInfo.nonLocalizedLabel = tr("Browser on the computer"); r.match = 0x208000; r.isDefault = r.system = true;
