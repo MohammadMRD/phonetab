@@ -7,6 +7,8 @@
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-2747FF)](LICENSE)
 [![Runtime: Tinydroid, noncommercial](https://img.shields.io/badge/runtime-Tinydroid%20%C2%B7%20noncommercial-2747FF)](NOTICE.md)
 
+**[Open it](https://mohammadmrd.github.io/phonetab/)** · about 55 MB on the first visit. Apps are offline there; [run it yourself](#quick-start) for the network.
+
 Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop an `.apk` on it. The device runs on your own computer as WebAssembly: nothing is installed and no file is uploaded.
 
 PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds to its browser version:
