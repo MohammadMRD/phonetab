@@ -609,6 +609,126 @@ index 6490b1b..597e4cc 100644
      /// The wheel of a mouse was turned over this point, or two fingers moved on a touchpad: go on by so much. `notch`: it comes in big steps.
      pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
          let now = self.vm.host.now();
+diff --git a/core/src/natives/sqlite.rs b/core/src/natives/sqlite.rs
+index 54ccf09..5c52153 100644
+--- a/core/src/natives/sqlite.rs
++++ b/core/src/natives/sqlite.rs
+@@ -183,6 +183,10 @@ unsafe extern "C" fn f_reserved(f: *mut File, o: *mut c_int) -> c_int { *o = (lk
+ unsafe extern "C" fn f_control(_: *mut File, _: c_int, _: *mut c_void) -> c_int { 12 }
+ unsafe extern "C" fn f_sector(_: *mut File) -> c_int { 4096 }
+ unsafe extern "C" fn f_caps(_: *mut File) -> c_int { 0x200 | 0x800 | 0x1000 } // appends are safe, nobody deletes a file that is open, power never fails
++/// Another process has worked with these files. What is in memory of the index of a log may be old: SQLite makes it anew when it finds nothing there. (Not while somebody reads
++/// or writes by it: then he has not come to the end of what he does.)
++#[allow(static_mut_refs)]
++pub fn others() { unsafe { for x in SHMS.values_mut() { if x.held == [0; 8] { for p in &mut x.parts { p.fill(0); } } } } }
+ /// A piece of the index. On a phone it is mapped from a file next to the database; here that file only has the right size.
+ unsafe extern "C" fn f_map(f: *mut File, n: c_int, size: c_int, make: c_int, out: *mut *mut u64) -> c_int {
+     let x = shm((*f).id);
+diff --git a/core/src/vfs.rs b/core/src/vfs.rs
+index b37575a..d66e451 100644
+--- a/core/src/vfs.rs
++++ b/core/src/vfs.rs
+@@ -108,6 +108,8 @@ pub trait Fs {
+     fn look(&mut self, _on: bool) {}
+     /// All that these steps have opened goes back, for at most `most` ns. True: that is done.
+     fn back(&mut self, _most: u64) -> bool { true }
++    /// Somebody else has changed files while this device stood still. What was written here had been stored before. `bound`: files that the host has, and their sources
++    fn others(&mut self, _bound: &[(String, u32)]) {}
+     /// Make what was written so far survive this process.
+     fn sync(&mut self) {}
+     /// Somebody wants to be sure that the disk has this file. It gets there in a while, together with what follows.
+@@ -263,6 +265,7 @@ impl Fs for Named {
+     fn names(&self) -> Vec<String> { self.of.iter().flat_map(|x| [x.0.clone(), x.1.clone()]).collect() }
+     fn name(&mut self, name: &str, at: &str) { self.of.retain(|x| x.0 != name); self.of.push((name.into(), at.into())); self.of.sort_by_key(|x| std::cmp::Reverse(x.0.len())); }
+     // the rest knows no paths
++    fn others(&mut self, bound: &[(String, u32)]) { self.fs.others(bound); self.links.read(&mut *self.fs); }
+     fn patience(&mut self, who: u32) { self.fs.patience(who) }
+     fn gone(&mut self, who: u32) { self.fs.gone(who) }
+     fn hasty(&mut self) { self.fs.hasty() }
+@@ -419,6 +422,29 @@ impl MemFs {
+         self.dirty = false;
+         Some(miniz_oxide::deflate::compress_to_vec(&z, 4))
+     }
++    /// The directory that somebody else has stored takes the place of ours. A file that is the same stays the same for whoever has it open, with what the other has written into it;
++    /// where a pointer leads into it, that still leads to what was there.
++    pub fn adopt(&mut self, z: &[u8]) -> bool {
++        let old: std::collections::HashMap<u64, Rc<RefCell<MNode>>> = self.tree.values().filter_map(|e| if let Ent::File(f) = e { Some((f.borrow().ino, f.clone())) } else { None }).collect();
++        if self.restore(z).is_none() { return false; }
++        for e in self.tree.values_mut() {
++            let Ent::File(new) = e else { continue };
++            let Some(was) = old.get(&new.borrow().ino) else { continue };
++            {
++                let (mut a, mut b) = (was.borrow_mut(), new.borrow_mut());
++                if a.pin {
++                    // (what lies in the store is one file for all: only its length was not known here)
++                    if let (Data::Far(i, _), Data::Far(k, n)) = (&a.data, &b.data) { if i == k { a.data = Data::Far(*k, *n); a.mtime = b.mtime; } else { continue; } }
++                    else if a.mtime != b.mtime || a.len() != b.len() { continue; }
++                } else { a.data = std::mem::replace(&mut b.data, Data::Static(&[])); a.mtime = b.mtime; }
++            }
++            *new = was.clone();
++        }
++        // what somebody has a pointer into stays where it is, as in `unlink`
++        for f in old.into_values() { if f.borrow().pin && Rc::strong_count(&f) == 1 { std::mem::forget(f); } }
++        self.dirty = false;
++        true
++    }
+     /// Returns the store files that are in use.
+     pub fn restore(&mut self, z: &[u8]) -> Option<Vec<u32>> {
+         let d = miniz_oxide::inflate::decompress_to_vec(z).ok()?;
+@@ -1313,6 +1339,53 @@ mod tests {
+         assert!(f.list("/nothing").is_err());
+     }
+     use super::*;
++    /// Two devices with one store, one after the other
++    #[test]
++    fn files_change_hands() {
++        #[derive(Default, Clone)]
++        struct Shelf(Rc<RefCell<BTreeMap<u32, Vec<u8>>>>);
++        impl Store for Shelf {
++            fn create(&mut self) -> Option<u32> { let mut m = self.0.borrow_mut(); let k = m.keys().last().map_or(1, |k| k + 1); m.insert(k, vec![]); Some(k) }
++            fn read(&mut self, id: u32, off: u64, b: &mut [u8]) -> usize { let m = self.0.borrow(); let d = &m[&id][off as usize..]; let k = b.len().min(d.len()); b[..k].copy_from_slice(&d[..k]); k }
++            fn write(&mut self, id: u32, off: u64, b: &[u8]) -> bool { let mut m = self.0.borrow_mut(); let d = m.get_mut(&id).unwrap(); let e = off as usize + b.len(); if d.len() < e { d.resize(e, 0); } d[off as usize..e].copy_from_slice(b); true }
++            fn free(&mut self, _id: u32) {}
++            fn map(&mut self, _id: u32, _len: usize) -> Option<*mut u8> { None }
++        }
++        let shelf = Shelf::default();
++        let new = || { let mut f = MemFs::new(); f.store = Some(Box::new(shelf.clone())); f };
++        let write = |f: &mut MemFs, p: &str, flags: i32, off: u64, b: &[u8]| { f.clock += 1; let h = f.open(p, 1 | O_CREAT | flags, 0).unwrap(); f.write(h, off, b).unwrap(); f.close(h); };
++        let read = |f: &mut MemFs, h: u32| { let n = f.fstat(h).unwrap().size as usize; let mut b = vec![0; n]; assert_eq!(f.read(h, 0, &mut b), Ok(n)); b };
++        let (mut a, mut b) = (new(), new());
++        write(&mut a, "/kept", 0, 0, b"one");
++        write(&mut a, "/mapped", 0, 0, &[7; 300]);
++        write(&mut a, "/big", 0, 0, &[1; 200 << 10]);
++        write(&mut a, "/gone", 0, 0, b"x");
++        let (kept, big, gone) = (a.open("/kept", 2, 0).unwrap(), a.open("/big", 2, 0).unwrap(), a.open("/gone", 0, 0).unwrap());
++        let m = a.open("/mapped", 0, 0).unwrap();
++        let there = a.map(m, 0, 300, false, true).unwrap();
++        a.close(m);
++        assert!(b.adopt(&a.checkpoint().unwrap()));
++        // the other one writes into files, puts one in the place of another, and takes one away
++        write(&mut b, "/kept", 0, 3, b" two");
++        write(&mut b, "/big", 0, 200 << 10, &[2; 1000]);
++        write(&mut b, "/new", 0, 0, &[9; 300]);
++        b.rename("/new", "/mapped").unwrap();
++        b.remove("/gone", None).unwrap();
++        assert!(a.adopt(&b.checkpoint().unwrap()));
++        // whoever has a file open sees what was written, and a pointer still leads to what was there
++        assert_eq!(read(&mut a, kept), b"one two");
++        assert_eq!((read(&mut a, big).len(), read(&mut a, big)[200 << 10]), ((200 << 10) + 1000, 2));
++        let _other: Vec<Vec<u8>> = (0..64).map(|_| vec![0; 300]).collect();
++        assert_eq!(unsafe { std::slice::from_raw_parts(there, 300) }, [7; 300]);
++        let m = a.open("/mapped", 0, 0).unwrap();
++        assert_eq!(read(&mut a, m), [9; 300]);
++        assert_eq!((read(&mut a, gone), a.stat("/gone", true).is_err()), (b"x".to_vec(), true));
++        // and the way back
++        write(&mut a, "/kept", O_TRUNC, 0, b"three");
++        assert!(b.adopt(&a.checkpoint().unwrap()));
++        let h = b.open("/kept", 0, 0).unwrap();
++        assert_eq!(read(&mut b, h), b"three");
++    }
+     /// How many files are open below
+     fn open(f: &mut Files) -> usize { (0..64).filter(|h| f.fs.fstat(*h).is_ok()).count() }
+     /// Files that were sent with a message are closed when nobody takes them: because somebody just reads, or because the other side has gone.
 diff --git a/core/src/vm.rs b/core/src/vm.rs
 index 157f7eb..90f1e16 100644
 --- a/core/src/vm.rs
@@ -713,8 +833,25 @@ index e30b538..91801ac 100644
      let mut a: Vec<String> = THRIFT.iter().map(|x| x.to_string()).collect();
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
+diff --git a/web/src/fs.rs b/web/src/fs.rs
+index 653699c..e654e11 100644
+--- a/web/src/fs.rs
++++ b/web/src/fs.rs
+@@ -145,6 +145,12 @@ impl Fs for WebFs {
+     fn mkdir(&mut self, path: &str) -> Result<(), i32> { let p = self.resolve(path); if Self::ro(&p) { return Err(30); } self.mem.mkdir(&p) }
+     fn remove(&mut self, path: &str, dir: Option<bool>) -> Result<(), i32> { let p = self.resolve(path); if Self::ro(&p) { return Err(30); } if self.bound.remove(&p).is_some() { return Ok(()); } self.mem.remove(&p, dir) }
+     fn set_mtime(&mut self, path: &str, ms: i64) -> Result<(), i32> { let p = self.resolve(path); if Self::ro(&p) { return Err(30); } self.mem.set_mtime(&p, ms) }
++    fn others(&mut self, bound: &[(String, u32)]) {
++        let mut meta = vec![0u8; unsafe { js_meta(std::ptr::null_mut()) } as usize];
++        if !meta.is_empty() { unsafe { js_meta(meta.as_mut_ptr()); } self.mem.adopt(&meta); }
++        self.bound.clear();
++        for (p, s) in bound { self.bind(p, *s); }
++    }
+     fn sync(&mut self) { self.msync(0, usize::MAX); if let Some(d) = self.mem.checkpoint() { unsafe { js_commit(d.as_ptr(), d.len()); } } }
+     fn rename(&mut self, a: &str, b: &str) -> Result<(), i32> { let (a, b) = (self.resolve(a), self.resolve(b)); if Self::ro(&a) || Self::ro(&b) { return Err(30); } self.mem.rename(&a, &b) }
+     fn map(&mut self, h: u32, off: u64, len: usize, write: bool, shared: bool) -> Result<*mut u8, i32> {
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..d4591d5 100644
+index a48d0f5..ee1f7d0 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -843,7 +980,7 @@ index a48d0f5..d4591d5 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +167,66 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +167,85 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -862,6 +999,25 @@ index a48d0f5..d4591d5 100644
 +/// News of Bluetooth devices (tinydroid.Blue)
 +#[no_mangle]
 +pub unsafe extern "C" fn blue(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Blue;", "said(Ljava/lang/String;)V", &s) }
++/// Something else comes on the screen (`open <apk> <intent>`, `home`): the app is put away, and then says so by that event.
++#[no_mangle]
++pub unsafe extern "C" fn away(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Atm;", "away(Ljava/lang/String;)V", &s) }
++/// Another app has changed files: this one goes on with those that there are now. The APKs of the user as for `boot`
++#[no_mangle]
++pub unsafe extern "C" fn others(apps: *mut u8, an: usize) {
++    let apps = text_arg(apps, an);
++    let bound: Vec<(String, u32)> = apps.lines().filter_map(|l| l.rsplit_once(' ')).map(|(p, i)| (p.to_string(), i.parse().unwrap_or(0))).collect();
++    m().vm.ext.files.fs.others(&bound);
++    tinydroid_core::natives::sqlite::others();
++}
++/// The app that was put away is in front again: with an intent or "".
++#[no_mangle]
++pub unsafe extern "C" fn again(p: *mut u8, n: usize) {
++    let how = text_arg(p, n);
++    m().tell("Ltinydroid/Atm;", "again(Ljava/lang/String;)V", &how);
++    let (w, h) = m().size();
++    m().expose(IRect::new(0, 0, w, h));
++}
 +/// What somebody has copied outside of the device and pastes now
 +#[no_mangle]
 +pub unsafe extern "C" fn clip(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Misc$Clip;", "arrive(Ljava/lang/String;)V", &s) }
@@ -910,7 +1066,7 @@ index a48d0f5..d4591d5 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +241,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +260,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -930,7 +1086,7 @@ index a48d0f5..d4591d5 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..2175858 100644
+index 3c12084..a4bac99 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -955,7 +1111,25 @@ index 3c12084..2175858 100644
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -59,7 +67,20 @@ function commit(b) {
+@@ -45,8 +53,17 @@ async function openDisk() {
+     }
+   } catch (e) { for (const h of [disk, ...metas]) h?.close(); disk = null; metas = []; meta = null; }
+ }
++// The directory of all files. While apps take turns it goes to the disk only once a second: what was there before stays until then, so what is on the disk always fits together.
++let owed = false;
+ function commit(b) {
+   meta = b;
++  knows = ++edition;
++  owed = true;
++  if (![...aside.values()].some(a => a.on)) toDisk();
++}
++function toDisk() {
++  const b = meta;
++  owed = false;
+   free.push(...limbo); limbo = [];
+   if (!disk) return;
+   const files = Object.keys(src).filter(k => +k >= STORE).map(k => [+k, src[k].size, src[k].ext]);
+@@ -59,7 +76,21 @@ function commit(b) {
  // ---- the user's APKs ----
  const apks = new Map();         // guest path -> source
  let napk = APK;
@@ -963,6 +1137,7 @@ index 3c12084..2175858 100644
 +const guest = n => '/data/app/' + (n.replace(/\.\w+$/, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'app') + n.slice(n.lastIndexOf('.')).toLowerCase();
 +// Packages with an app in several parts: the device unpacks them when the home screen starts, and then they are gone (tinydroid.Bundles).
 +const BUNDLE = /\.(xapk|apks|apkm)$/i;
++let tidy = false;
 +let known = '', out = [];          // what is installed, as the page knows it; files that the page is to get
 +function sight(l) {
 +  for (const p of [...apks.keys()]) if (BUNDLE.test(p) && !l.includes(p.slice(10))) { delete src[apks.get(p)]; apks.delete(p); }
@@ -977,30 +1152,59 @@ index 3c12084..2175858 100644
  async function loadApks() {
    if (!root) return;
    try { const d = await root.getDirectoryHandle('apk', { create: true }); for await (const [n, h] of d.entries()) { if (!n.endsWith('.apk')) continue; const f = await h.getFile(); apks.set('/data/app/' + n, napk); src[napk++] = { size: f.size, blob: f }; } } catch { }
-@@ -99,6 +120,15 @@ const env = {
+@@ -80,7 +111,7 @@ function grab(url) { const x = new XMLHttpRequest(); x.open('GET', url, false);
+ function read(id, off, p, n) {
+   let s = src[id];
+   if (!s && id < APK && cfg.packs[id]) { const b = grab(cfg.packs[id].url); s = src[id] = { size: b.byteLength, buf: new Uint8Array(b) }; }   // rare: not fetched yet
+-  if (!s) return -1;
++  if (!s) { post({ log: 'a file that is still in use is gone: ' + id, prio: 6 }); return -1; }
+   n = Math.min(n, s.size - off);
+   if (n <= 0) return 0;
+   if (s.ext) each(s, off, n, (e, o, k, at) => { if (disk) disk.read(bytes(p + at, k), { at: e * EXT + o }); else bytes(p + at, k).set(ram[e].subarray(o, o + k)); });
+@@ -97,14 +128,28 @@ const env = {
+   js_log: (prio, p, n) => post({ log: str(p, n), prio }),
+   js_event: (p, n) => {
      const e = str(p, n);
++    // whoever is not in front opens nothing, and nobody sees its keyboard
++    if (behind && !/^(note |unnote |shake |stays |mic |crash |blue |exit )/.test(e)) { if (e.startsWith('turned ')) size = e.slice(7).split(' ').map(Number); return; }
++    if (e.startsWith('stays ')) { stays = e === 'stays 1'; return; }
      if (e === 'home') next = ''; else if (e.startsWith('open ')) next = e.slice(5);
-     else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
+-    else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
++    // it was away, and cannot go on as if nothing had happened
++    else if (e.startsWith('anew ')) { next = e.slice(5); keep = false; return; }
++    else if (e.startsWith('removed ')) { const f = e.slice(8); drop(f); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
 +    if (e.startsWith('mic ')) hears = e === 'mic 1';
 +    if (e.startsWith('sense ')) moves = e === 'sense 1';
 +    // what apps copy and notify about is nobody's business but the user's: it does not go into the log
 +    if (e.startsWith('blue ')) { post({ blue: e.slice(5) }); return; }
 +    if (e.startsWith('clip ')) { post({ clip: e.slice(5) }); return; }
-+    if (e.startsWith('note ')) { post({ note: e.slice(5).split('\n') }); return; }
-+    if (e.startsWith('unnote ')) { post({ unnote: e.slice(7) }); return; }
++    if (e.startsWith('note ')) { const note = e.slice(5).split('\n'); notes.add(note[0]); post({ note, behind }); return; }
++    if (e.startsWith('unnote ')) { notes.delete(e.slice(7)); post({ unnote: e.slice(7) }); return; }
 +    if (e.startsWith('export ')) { out.push(e.slice(7)); return; }
 +    if (e.startsWith('apps ')) { sight(e.slice(5).split('\n')); return; }
      // the device was turned: the canvas follows with the next picture
-     if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
+-    if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
++    if (e.startsWith('turned ')) { turned = size = e.slice(7).split(' ').map(Number); return; }
      post({ event: e, at: performance.now() });
-@@ -117,6 +147,25 @@ const env = {
    },
-   js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
+-  js_audio: (p, n) => { const d = new Int16Array(mem.buffer, p, n).slice(); post({ pcm: d }, [d.buffer]); },
+-  js_show: (p, x, y, w, h, last) => { if (turned) shape(...turned); ctx.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, p, w * h * 4), w, h), x, y); frames += last; },
++  js_audio: (p, n) => { const d = new Int16Array(mem.buffer, p, n).slice(); if (d.some(v => v)) loud = performance.now(); post({ pcm: d }, [d.buffer]); },
++  js_show: (p, x, y, w, h, last) => { if (behind) return; if (back && last) seen(); if (turned) shape(...turned); ctx.putImageData(new ImageData(new Uint8ClampedArray(mem.buffer, p, w * h * 4), w, h), x, y); frames += last; },
+   js_read: read,
+   js_size: id => src[id] ? src[id].size : 0,
+   js_store_new: () => { src[ids] = { size: 0, ext: [] }; return ids++; },
+@@ -115,10 +160,30 @@ const env = {
+     s.size = Math.max(s.size, off + n);
+     return n;
+   },
+-  js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
++  js_store_free: letGo,
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
 +  js_gl_open: () => { if (cfg.gl === false) return 0; gpu ||= openGL({ buffer: () => mem.buffer, alloc: n => ex.alloc(n), free: (p, n) => ex.dealloc(p, n), log: s => post({ log: s, prio: 5 }) }); return gpu ? 1 : 0; },
 +  js_gl_create: () => gpu.create(), js_gl_destroy: c => gpu.destroy(c), js_gl_current: c => gpu.current(c), js_gl_window: (w, h) => gpu.window(w, h),
 +  // from the card to the card: the picture never comes into our memory
-+  js_gl_show: () => { if (turned) shape(...turned); ctx.drawImage(gpu.canvas, 0, 0); frames++; },
++  js_gl_show: () => { if (behind) return; if (back) seen(); if (turned) shape(...turned); ctx.drawImage(gpu.canvas, 0, 0); frames++; },
 +  js_gl_find: (p, n) => gpu.find(str(p, n)), js_gl_call: (k, i, f) => gpu.call(k, i, f),
 +  js_blue: () => cfg.blue ? 1 : 0,
 +  js_mic: () => cfg.mic ? 1 : 0,
@@ -1017,41 +1221,141 @@ index 3c12084..2175858 100644
 +  js_net_on: () => net ? 1 : 0, js_net_open: () => net.open(), js_net_send: (h, p, n) => net.send(h, p, n), js_net_recv: (h, p, n, peek) => net.recv(h, p, n, peek), js_net_ready: h => net.ready(h), js_net_avail: h => net.avail(h), js_net_error: h => net.error(h), js_net_shut: h => net.shut(h), js_net_close: h => net.close(h), js_net_rang: () => net ? net.rang() : 0,
 +  js_web_there: () => web ? web.there() : 0, js_web_open: (p, n) => web.open(str(p, n)), js_web_write: (h, p, n) => web.write(h, p, n), js_web_read: (h, p, n) => web.read(h, p, n), js_web_close: h => web?.close(h),
    js_commit: (p, n) => commit(bytes(p, n).slice()),
-   js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
+-  js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
++  // (only what was left behind when the page was closed: later there may be apps that are put away, and have files without a name)
++  js_keep: (p, n) => { if (tidy) return; tidy = true; const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) free_(+i); },
  };
-@@ -130,17 +179,19 @@ function loop() {
+ 
+ // ---- running ----
+@@ -130,17 +195,95 @@ function loop() {
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
    busy += performance.now() - t;
+-  if (next !== null) { const n = next; next = null; save(); start(n); return; }
 +  for (const p of out.splice(0)) handOut(p);
-   if (next !== null) { const n = next; next = null; save(); start(n); return; }
++  if (next !== null) { const n = next; next = null; save(); start(n, true); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
 -  if (d < 1) chan.port2.postMessage(0); else timer = setTimeout(loop, Math.min(d, 1000));
++  d = Math.min(d, others(d));
 +  if (d < 1) soon(); else timer = setTimeout(loop, Math.min(d, 1000));
++}
++// ---- apps that are put away ----
++// Whoever opens another app finds this one as it was. It keeps its memory and its connections, and its files are stored. It does nothing meanwhile, unless it has a service that
++// its user sees, a download, or sound: then it has a turn now and then. The home screen begins anew each time.
++const aside = new Map(), MOST = 3, ROOM = 700 << 20;
++let keep = true, back = false, leaving = 0, behind = '', wanted = '';
++// what belongs to the app that has its turn: who it is, how big its screen is, the state of the files that it knows, its notifications, whether it goes on behind others, when it was heard
++let who = {}, size = null, knows = 0, notes = new Set(), stays = false, loud = -1e9;
++let edition = 0;                 // counts the states of the files
++const hold = () => ({ who, ex, mem, gpu, net, web, hears, moves, size, knows, notes, stays, loud });
++const enter = a => { ({ who, ex, mem, gpu, net, web, hears, moves, size, knows, notes, stays, loud } = a); };
++const works = a => a.stays || performance.now() - a.loud < 1500;
++const refresh = () => { if (knows !== edition) { ex.others(...put([...apks].map(a => a[0] + ' ' + a[1]).join('\n'))); knows = edition; } };
++// Do something in the place of another app.
++function within(path, f) {
++  const a = aside.get(path), front = ex ? hold() : null, was = behind;
++  if (front && running) save();
++  enter(a); behind = path; refresh();
++  try { return f(); } finally { ex.save(); Object.assign(a, hold()); behind = was; if (front) { enter(front); if (running) refresh(); } }
  }
 -function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
-+function stop() { if (hears) { hears = false; post({ event: 'mic 0' }); } if (moves) { moves = false; post({ event: 'sense 0' }); } gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
++// A turn for those that go on behind the one in front, which has nothing to do for `idle` ms. Returns after how many ms the next one is due.
++function others(idle) {
++  let due = 1e9;
++  for (const [path, a] of aside) {
++    const now = performance.now(), on = works(a);
++    if (a.on && !on) { if (a.hears) post({ event: 'mic 0' }); if (a.moves) post({ event: 'sense 0' }); }
++    a.on = on;
++    if (!on) continue;
++    if (now >= a.due && (idle >= 1 || now - a.last > 25)) {
++      let d = -1;
++      try { d = within(path, () => ex.step(8)); } catch (e) { post({ log: path + ' has ended behind another app: ' + (e.stack || e), prio: 6 }); }
++      if (d < 0) { drop(path); continue; }
++      a.last = performance.now(); a.due = a.last + d;
++      busy += a.last - now;
++    }
++    due = Math.min(due, Math.max(0, a.due - performance.now()));
++  }
++  return due;
++}
++const ring = w => () => { if (w !== who) for (const a of aside.values()) if (a.who === w) a.due = 0; if (running) soon(); };
++let told = '';
++const tellAside = () => { const l = [...aside].map(([path, a]) => ({ path, works: works(a) })), s = JSON.stringify(l); if (s !== told) { told = s; post({ aside: l }); } };
++// A file that one app lets go may still be read by another one that knows it from before, a piece at a time: it stays until all of those are gone.
++const doomed = [];
++let alive = new Set();
++const free_ = id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; };
++function letGo(id) { const of = new Set(alive); of.delete(who); if (of.size) doomed.push({ id, of }); else free_(id); }
++function over(a) { for (const k of a.notes) post({ unnote: k }); alive.delete(a.who); for (let i = doomed.length; i--;) { const d = doomed[i]; d.of.delete(a.who); if (!d.of.size) { doomed.splice(i, 1); free_(d.id); } } }
++const seen = () => { back = false; post({ event: 'drawn', at: performance.now() }); };
++function putAway() {
++  const path = now_.split(' ')[0];
++  if (!running || !path || !keep) return stop();
++  const a = { ...hold(), last: 0, due: 0 }; a.on = works(a);
++  if (!a.on) { if (hears) post({ event: 'mic 0' }); if (moves) post({ event: 'sense 0' }); }
++  aside.set(path, a);
++  // the one that was away longest goes first, but not one that has something to do
++  while (aside.size > MOST || [...aside.values()].reduce((n, a) => n + a.mem.buffer.byteLength, 0) > ROOM && aside.size > 1) drop(([...aside].find(x => !works(x[1])) ?? [...aside][0])[0]);
++  gpu = net = web = null; hears = moves = false; notes = new Set(); who = {}; stop();
++}
++function drop(path) { const a = aside.get(path); aside.delete(path); if (a) { a.gpu?.end(); a.net?.end(); a.web?.end(); if (a.on && a.hears) post({ event: 'mic 0' }); over(a); } }
++function goOn(path, how) {
++  const a = aside.get(path); aside.delete(path);
++  post({ starting: path });
++  const t = performance.now();
++  enter(a); turned = size; back = true;
++  if (hears) post({ event: 'mic 1' });
++  if (moves) post({ event: 'sense 1' });
++  refresh();
++  ex.pad(...put(pad ? 'on ' + pad : 'off')); ex.place(...put(spot)); if (heard) ex.sound(); if (cfg.blue) ex.blue(...put('{"ev":"lost"}'));
++  ex.again(...put(how));
++  if (wanted && notes.has(wanted)) ex.note(...put(wanted));
++  wanted = '';
++  running = true; saved = performance.now();
++  post({ booted: 0, ms: performance.now() - t, at: t, path });
++  tellAside(); loop();
++}
++function stop() { over(hold()); who = {}; notes = new Set(); stays = false; loud = -1e9; clearTimeout(leaving); back = false; keep = true; if (hears) { hears = false; post({ event: 'mic 0' }); } if (moves) { moves = false; post({ event: 'sense 0' }); } gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
    post({ stats: { used: s[0], linear: s[1], mapped: s[2], read: s[3], heap: s[4], classes: s[5], insns: s[6], threads: s[7], fps: frames, busy, disk: !!disk, stored: (extents - free.length - limbo.length) * EXT } });
    frames = 0; busy = 0;
-+  ex.apps();
++  ex.apps(); tellAside(); if (owed) toDisk();
  }, 1000);
  async function fetchPack(i, tell) {
    const s = src[i]; if (s) return s;
-@@ -164,6 +215,9 @@ async function start(what) {
+@@ -152,10 +295,12 @@ async function fetchPack(i, tell) {
+ }
+ // languages, time zone and clock of the browser
+ function here() { const o = Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions(); return [navigator.languages.join(','), o.locale, o.timeZone, /h2[34]/.test(o.hourCycle) ? 24 : 12].join(' '); }
+-async function start(what) {
+-  stop();
+-  const path = what.split(' ')[0], k = cfg.apps[path];
++// `kept`: whatever is in front was put away in order and may stay, and the next one may be there still
++async function start(what, kept) {
++  const path = what.split(' ')[0], k = cfg.apps[path], on = kept && keep && aside.has(path);
++  if (kept) putAway(); else { stop(); drop(path); }
+   now_ = what;
++  if (on) return goOn(path, what.slice(path.length + 1));
+   post({ starting: path });
+   if (k && !src[k]) await fetchPack(k, true);
+   // the start reads hundreds of small pieces: do that from memory, then let go of it
+@@ -163,14 +308,19 @@ async function start(what) {
+   s0.buf ||= new Uint8Array(await s0.blob.arrayBuffer());
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
-   ex = i.exports; mem = ex.memory;
-+  if (cfg.relay) net = openNet({ url: cfg.relay, bytes, ring: () => { if (running) soon(); } });
+-  ex = i.exports; mem = ex.memory;
++  ex = i.exports; mem = ex.memory; alive.add(who); knows = edition;
++  if (cfg.relay) net = openNet({ url: cfg.relay, bytes, ring: ring(who) });
 +  // pages go out like the apps do, so without a network there are none
-+  if (cfg.relay) web = openWeb({ url: new URL('../browser', location.href).href, bytes, ring: () => { if (running) soon(); } });
++  if (cfg.relay) web = openWeb({ url: new URL('../browser', location.href).href, bytes, ring: ring(who) });
    const t = performance.now();
-   turned = [W, H];
+-  turned = [W, H];
++  turned = size = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +225,8 @@ async function start(what) {
+   post({ booted: r, ms: performance.now() - t, at: t, path });
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -1060,13 +1364,23 @@ index 3c12084..2175858 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +246,40 @@ const on = {
+@@ -188,23 +338,56 @@ const on = {
+     await start(m.open || '');
+     fetchPack(1);
    },
-   open(m) { if (running) save(); return start(m.what); },
+-  open(m) { if (running) save(); return start(m.what); },
++  open(m) {
++    const [path] = m.what.split(' ');
++    // an app is asked to put itself away; one that does not answer any more is ended
++    if (running && now_ && !now_.startsWith(path + ' ') && now_ !== path) { ex.away(...put(m.what ? 'open ' + m.what : 'home')); soon(); clearTimeout(leaving); leaving = setTimeout(() => { save(); start(m.what); }, 2500); return; }
++    if (running) save();
++    return start(m.what, running && !now_);
++  },
    async add(m) {
 -    const p = guest(m.file.name), old = apks.get(p);
 -    if (old) delete src[old];
 -    apks.set(p, napk); src[napk++] = { size: m.file.size, blob: m.file };
++    if ((m.files ?? [m.file]).some(f => /\.(apk|xapk|apks|apkm)$/i.test(f.name))) [...aside.keys()].forEach(drop);
      if (running) save();
 -    post({ added: p });
 +    // several at once: the device starts anew only once
@@ -1076,22 +1390,18 @@ index 3c12084..2175858 100644
 +    if (!files.length) { if (running) soon(); return; }
 +    files.forEach((f, i) => { const old = apks.get(paths[i]); if (old) delete src[old]; apks.set(paths[i], napk); src[napk++] = { size: f.size, blob: f }; post({ added: paths[i] }); });
 +    known = '';
-+    await start('');
+     await start('');
+-    keepApk(p, m.file);
 +    files.forEach((f, i) => { if (!BUNDLE.test(paths[i])) keepApk(paths[i], f); });
 +  },
 +  async remove(m) {
++    [...aside.keys()].forEach(drop);
 +    if (running) save();
 +    const d = await root?.getDirectoryHandle('apk').catch(() => null);
 +    for (const p of m.paths) { delete src[apks.get(p)]; apks.delete(p); await d?.removeEntry(p.slice(10)).catch(() => { }); post({ event: 'removed ' + p }); }
-     await start('');
--    keepApk(p, m.file);
-   },
-   async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
--  touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
--  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); loop(); } },
--  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
--  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
--  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
++    await start('');
++  },
++  async wipe() { [...aside.keys()].forEach(drop); stop(); owed = false; for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
 +  touch(m) { if (!running) return; tell(m); soon(); },
 +  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); soon(); } },
 +  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); soon(); } },
@@ -1105,9 +1415,22 @@ index 3c12084..2175858 100644
 +  pad(m) { if (m.s.startsWith('on ')) pad = m.s.slice(3); else if (m.s === 'off') pad = ''; if (running) { ex.pad(...put(m.s)); soon(); } },
 +  blue(m) { if (running) { ex.blue(...put(m.s)); soon(); } },
 +  clip(m) { if (running) { ex.clip(...put(m.s)); soon(); } },
-+  note(m) { if (running) { ex.note(...put(m.key)); soon(); } },
++  note(m) {
++    if (!running) return;
++    if (notes.has(m.key)) { ex.note(...put(m.key)); soon(); return; }
++    // that of an app that is away: it comes in front, and hears of it there
++    for (const [path, a] of aside) if (a.notes.has(m.key)) { wanted = m.key; return on.open({ what: path }); }
+   },
+-  async wipe() { stop(); for (const h of [disk, ...metas]) h?.close(); for (const n of ['tinydroid.disk', 'tinydroid.meta0', 'tinydroid.meta1', 'apk']) await root?.removeEntry(n, { recursive: true }).catch(() => { }); post({ wiped: 1 }); },
+-  touch(m) { if (running) { ex.touch(m.a, m.x, m.y); loop(); } },
+-  wheel(m) { if (running) { ex.wheel(m.x, m.y, m.dx, m.dy, m.notch); loop(); } },
+-  key(m) { if (running) { ex.key(m.a, m.code, m.meta || 0); loop(); } },
+-  text(m) { if (running) { ex.text(...put(m.s)); loop(); } },
+-  compose(m) { if (running) { ex.compose(...put(m.s)); loop(); } },
+-  save() { if (running) save(); },
 +  // what the microphone hears: 48 kHz, one number for each moment; without `pcm` the page may not listen
-+  heard(m) { if (!running) return; const n = m.pcm ? m.pcm.length : 0; let p = 0; if (n) { p = ex.alloc(n * 2); bytes(p, n * 2).set(new Uint8Array(m.pcm.buffer, m.pcm.byteOffset, n * 2)); } ex.heard(p, n); soon(); },
-   save() { if (running) save(); },
++  heard(m) { if (!running) return; if (!hears && !behind) { for (const [path, a] of aside) if (a.hears && a.on) return within(path, () => on.heard(m)); } const n = m.pcm ? m.pcm.length : 0; let p = 0; if (n) { p = ex.alloc(n * 2); bytes(p, n * 2).set(new Uint8Array(m.pcm.buffer, m.pcm.byteOffset, n * 2)); } ex.heard(p, n); soon(); },
++  save() { if (running) save(); if (owed) toDisk(); },
    sound() { heard = true; if (running) ex.sound(); },
  };
+ onmessage = e => Promise.resolve(on[e.data.t](e.data)).catch(x => post({ event: 'dead ' + (x.stack || x) }));

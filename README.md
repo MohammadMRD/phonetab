@@ -17,8 +17,10 @@ PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid),
 - **The network**, through a small relay.
 - **Web pages inside of apps**, shown by the Chrome of your computer.
 - **microG** as a switch, for apps that ask for Google Play Services.
+- **What a phone has around it**: files, the clipboard, notifications, the microphone, a place, motion, controllers and Bluetooth, each through what the browser offers.
+- **Several apps** at once: they wait in memory, or go on behind the one in front.
 
-The last three have conditions: see [what does not work](#what-does-not-work).
+Most of them have conditions: see [what does not work](#what-does-not-work).
 
 ![The workspace: the list of apps, the home screen of Android 11 in the device, and its measures](docs/workspace-light.png)
 
@@ -27,18 +29,19 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 | | |
 |---|---|
 | **Open apps** | Five open-source apps are included. Any `.apk` can be opened from a file or dropped on the page, and so can apps in several parts: `.xapk`, `.apks` and `.apkm`. Nothing is sent anywhere. |
+| **Use them** | Click and drag as a finger would, scroll with the wheel, zoom with two fingers or with Ctrl or Cmd and the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
+| **Switch between them** | An app that you leave waits as it is, and goes on where it was when you come back, in a moment. Music, downloads and other work that an app shows a notification for go on meanwhile. Up to three apps stay; the one that was away longest goes first, and begins anew. |
+| **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
 | **Exchange files** | Drop any other file on the page and it is in the downloads of the device. To get one out, share it in an app and choose "Save to this computer". |
 | **Copy and paste** | What you copy in an app is in the clipboard of your computer. Apps see what you copied elsewhere only once you paste it. |
-| **Be notified** | Your browser can show what the app in front notifies about, while you look at something else. Off until you turn it on. |
-| **Use them** | Click and drag as a finger would, scroll with the wheel, zoom with two fingers or with Ctrl or Cmd and the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
-| **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
-| **Take pictures** | Save the screen as a PNG, copy it to the clipboard, or record it as a video. |
-| **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |
-| **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
+| **Be notified** | Your browser can show what apps notify about, while you look at something else. A click brings the app in front. Off until you turn it on. |
 | **Speak** | Apps can hear the microphone. The app asks first, then the browser does, and the page shows when it is on. |
+| **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
 | **Tilt and shake it** | Apps feel how the device is held: a phone's browser says how the phone moves, and on a computer a small pad tilts it as long as an app wants to know. When an app vibrates, the phone does, or your controller, or the picture shakes. |
 | **Play with a controller** | A controller that your browser knows, of an Xbox or a PlayStation for example, is one for apps. |
 | **Connect Bluetooth devices** | In Chrome and Edge, with devices of Bluetooth Low Energy such as belts, scales and lamps. When an app looks for one, you choose it in a list of the browser. |
+| **Take pictures** | Save the screen as a PNG, copy it to the clipboard, or record it as a video. |
+| **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |
 | **Make it yours** | Light and dark, three sizes of screen, sound, and a link that starts with an app: `?app=calculator`. |
 
 ![The same workspace in the dark, with an app in front and the figures of the device](docs/workspace-dark.png)
@@ -53,6 +56,8 @@ Read this before you expect a phone.
 - No camera. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
 - Bluetooth: no headphones, keyboards or other devices of classic Bluetooth, and a device opens only those of its services that are in the standard, widely used, or named in the code of the app. It was tried with a simulated device only.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
+- One app is on the screen at a time. An app behind it goes on only while it has a visible service, a download or sound, and after a reload none does until you open it. Alarms and push messages do not wake an app.
+- An app opens another one when it names it, or shares something with it. Links of its own kind (`example://`) do not lead to other apps.
 - One device at a time. A second tab waits until the first is closed.
 - The clock of the device shows UTC, whatever the time zone of the computer is.
 - The screen of the device is a picture that the runtime draws, so screen readers cannot read what is on it.
@@ -82,12 +87,13 @@ web/                          the page: React, TypeScript, Tailwind, shadcn/ui  
 
 **The runtime.** [build.yml](.github/workflows/build.yml) checks out Tinydroid at a pinned commit and follows its own build instructions: the system image is made out of Google's public Android 11 package, the apps in [apps.txt](apps.txt) are fetched from F-Droid and checked against their checksums, and the program is compiled to WebAssembly. The packs with Android can only be built on Linux, which is why this happens in GitHub Actions. None of the result is stored in this repository.
 
-**The page.** Tinydroid's device runs in a web worker and talks in messages: touches and keys go in; pictures, sound, a log and figures come out. [web/src/device/](web/src/device) speaks that protocol and nothing else touches it. The rest is an ordinary React app.
+**The page.** Tinydroid's device runs in a web worker and talks in messages: touches and keys go in; pictures, sound, a log and figures come out. So do files, copied text, notifications, motion and Bluetooth. [web/src/device/](web/src/device) speaks that protocol and nothing else touches it. The rest is an ordinary React app.
 
 | Path | |
 |---|---|
 | [web/src/device/protocol.ts](web/src/device/protocol.ts) | the messages, and how keys, wheels and text fields become them |
 | [web/src/device/device.ts](web/src/device/device.ts) | one run of the device: canvas, worker, input, sound, pictures, and what the page knows about it |
+| [web/src/device/motion.ts](web/src/device/motion.ts), [pad.ts](web/src/device/pad.ts), [blue.ts](web/src/device/blue.ts) | motion, controllers and Bluetooth of the browser, as the device wants them |
 | [web/src/components/](web/src/components) | the stage with the phone, the rail, and the panels |
 | [web/mock-runtime/](web/mock-runtime) | a stand-in that speaks the same messages and runs no Android, for development and tests |
 
@@ -114,7 +120,7 @@ The relay in `make run` and `make dev` serves its own page and nobody else's, an
 
 ## Changing the runtime
 
-**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `patches/` has the few lines that change in Tinydroid's own files, and `java/` is what microG, the location and the microphone need. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `core/mic.rs` and `core/sense.rs` are the microphone and the sensors of motion, `patches/` has the lines that change in Tinydroid's own files, among them how apps wait and take turns (`web/www/device.js`), and `java/` is the part of the system that apps talk to: microG, the location, the clipboard, notifications, controllers and Bluetooth. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 

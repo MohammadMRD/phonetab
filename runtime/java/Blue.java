@@ -63,6 +63,8 @@ final class Blue {
     /** From the host, on the main thread */
     static void said(String s) throws JSONException { synchronized (Blue.class) {
         JSONObject o = new JSONObject(s);
+        // while the app was away the host has let everything go
+        if (o.getString("ev").equals("lost")) { for (Map.Entry<String, Peer> e : new ArrayList<>(peers.entrySet())) if (e.getValue().open) said("{\"ev\":\"gone\",\"a\":\"" + e.getKey() + "\"}"); return; }
         String a = o.getString("a");
         int n = o.optInt("h"), st = o.optBoolean("ok", true) ? BluetoothGatt.GATT_SUCCESS : FAILED;
         byte[] v = Base64.decode(o.optString("v"), Base64.DEFAULT);

@@ -22,6 +22,7 @@ export function AppIcon({ path, className }: { path: string; className?: string 
 function AppRow({ path, detail }: { path: string; detail?: string }) {
   const front = useStore(deviceState, s => s.app === path && s.phase !== 'loading')
   const busy = useStore(deviceState, s => s.phase === 'loading' || s.phase === 'taken' || s.phase === 'failed')
+  const waits = useStore(deviceState, s => s.aside.find(a => a.path === path))
   const { name, summary } = appInfo(path)
   return (
     <li>
@@ -40,7 +41,7 @@ function AppRow({ path, detail }: { path: string; detail?: string }) {
           <span className="block truncate font-medium">{name}</span>
           <span className="line-clamp-2 text-muted-foreground">{summary}</span>
         </span>
-        <span className="shrink-0 text-[11px] text-muted-foreground">{front ? <span className="font-semibold text-accent-foreground">In front</span> : busy ? 'after the start' : detail}</span>
+        <span className="shrink-0 text-[11px] text-muted-foreground">{front ? <span className="font-semibold text-accent-foreground">In front</span> : busy ? 'after the start' : waits ? <span className="font-semibold text-foreground">{waits.works ? 'Goes on' : 'Waits'}</span> : detail}</span>
       </button>
     </li>
   )

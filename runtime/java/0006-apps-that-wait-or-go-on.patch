@@ -1,0 +1,114 @@
+595362c step
+265314b step
+00cff2f step
+diff --git a/java/tinydroid/Am.java b/java/tinydroid/Am.java
+index 344a47c..6e10479 100644
+--- a/java/tinydroid/Am.java
++++ b/java/tinydroid/Am.java
+@@ -231,6 +231,7 @@ public abstract class Am extends IActivityManager.Stub {
+         if (s.note != 0) Notes.remove(null, s.note, true);
+         for (Bind b : s.binds) for (Conn k : b.conns) l.add(new Say(k.c, s.n, null, true));
+         Say x = new Say(null, s.n, null, true); x.stop = s; l.add(x);
++        stays();
+     }
+     /** A service that somebody sees, by its notification. Without an id it goes back to being an ordinary one. */
+     public void setServiceForeground(ComponentName n, IBinder t, int id, Notification x, int flags, int kind) {
+@@ -250,7 +251,16 @@ public abstract class Am extends IActivityManager.Stub {
+         }
+         if (was != 0 && was != id) { if (id != 0 || (flags & android.app.Service.STOP_FOREGROUND_REMOVE) != 0) Notes.remove(null, was, true); else Notes.release(was); }
+         if (id != 0) Notes.put(n.getPackageName(), n.getPackageName(), null, id, x, Notification.FLAG_FOREGROUND_SERVICE);
++        stays();
+     }
++    /** Tell the host whether the app has something to do also when it is not in front: a service that its user sees, or a download. */
++    static void stays() {
++        boolean on = Loads.under > 0;
++        Am a = get();
++        synchronized (a.svcs) { for (Svc s : a.svcs.values()) on |= s.note != 0; if (on == a.stays) return; a.stays = on; }
++        Sys.host("stays " + (on ? 1 : 0));
++    }
++    private boolean stays;
+     public int getForegroundServiceType(ComponentName n, IBinder t) { synchronized (svcs) { Svc s = svcs.get(n); return s == null ? 0 : s.kind; } }
+     public int stopService(IApplicationThread c, Intent i, String type, int user) {
+         ArrayList<Say> l = new ArrayList<>(); int n = 0;
+diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
+index 1399d41..6a83b28 100644
+--- a/java/tinydroid/Atm.java
++++ b/java/tinydroid/Atm.java
+@@ -163,8 +163,25 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         save(Apps.state(pkg));
+         Jobs.save();
+         Sync.leave();
++        rules = rules();
+         Sys.host(c);
+     }
++    // ---- a host may keep the app as it is while others are on the screen, and let it go on later ----
++    /** What the app has been told once and for all when it began: if that is not as it was, it has to begin anew */
++    private static String rules() { StringBuilder s = new StringBuilder(); for (String f : new String[] { "/data/system/settings", "/data/system/prefs", "/data/system/grants/" + Pm.get().app.packageName, Bundles.base(Boot.file) }) { java.io.File x = new java.io.File(f); s.append(x.lastModified()).append(' ').append(x.length()).append(' '); } return s.toString(); }
++    private String rules;
++    /** From the host: put the app away, and say this when that is done. */
++    static void away(String cmd) { Atm a = get(); if (!a.rather(cmd)) a.leave(cmd); }
++    /** From the host: it is in front again. Files are as others have left them. `how`: what it is to do now, if it is more than to be there */
++    static void again(String how) throws java.net.URISyntaxException {
++        Atm a = get();
++        if (!rules().equals(a.rules)) { Sys.host("anew " + Boot.file + (how.isEmpty() ? "" : " " + how)); return; }
++        synchronized (a) { a.leaving = null; a.pausing = null; }
++        Misc.Clip.again();
++        Media.stirred("");
++        if (!how.isEmpty()) { Intent i = Share.arrived(Intent.parseUri(how, Intent.URI_INTENT_SCHEME)); if (!Intent.ACTION_MAIN.equals(i.getAction())) { a.start(i, i.getType(), null, -1); return; } }
++        if (a.top() == null) a.home(); else a.next();
++    }
+     private static final Object LOST = new Object();
+     private static final java.util.HashMap<Class<?>, Boolean> read = new java.util.HashMap<>();
+     /**
+diff --git a/java/tinydroid/Loads.java b/java/tinydroid/Loads.java
+index 80bc359..eb66aa3 100644
+--- a/java/tinydroid/Loads.java
++++ b/java/tinydroid/Loads.java
+@@ -19,6 +19,8 @@ public final class Loads extends ContentProvider {
+     private static final String FROM = "(SELECT *, title AS _display_name, total_bytes AS _size, mimetype AS mime_type, lastmod AS last_modified, _data AS local_filename, mimetype AS media_type, total_bytes AS total_size, lastmod AS last_modified_timestamp, current_bytes AS bytes_so_far, 'placeholder' AS local_uri, 'placeholder' AS reason FROM d)";
+     /** Fetches two at a time */
+     private ThreadPoolExecutor pool;
++    /** How many are under way */
++    static volatile int under;
+     private final Set<Long> busy = Collections.synchronizedSet(new HashSet<>());
+ 
+     interface Work<T> { T with(SQLiteDatabase d); }
+@@ -44,10 +46,11 @@ public final class Loads extends ContentProvider {
+     }
+     private synchronized void fetch(long id) {
+         if (!busy.add(id)) return;
++        under = busy.size(); Am.stays();
+         if (pool == null) { pool = new ThreadPoolExecutor(2, 2, 2, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), r -> { Thread t = new Thread(r, "download"); t.setPriority(3); return t; }); pool.allowCoreThreadTimeOut(true); }
+         pool.execute(() -> {
+             boolean good = false;
+-            try { run(id); good = true; } catch (RuntimeException e) { android.util.Log.w("tinydroid", "download", e); } finally { synchronized (this) { busy.remove(id); } }
++            try { run(id); good = true; } catch (RuntimeException e) { android.util.Log.w("tinydroid", "download", e); } finally { synchronized (this) { busy.remove(id); under = busy.size(); } Am.stays(); }
+             // somebody has asked for it again when it was over, but still in the list
+             if (good) try (Cursor c = query(Uri.parse("content://downloads/all_downloads/" + id), new String[] { "_id" }, "status=190 AND control=0", null, null)) { if (c.moveToFirst()) fetch(id); }
+         });
+diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
+index 67f1e2c..0dcead0 100644
+--- a/java/tinydroid/Misc.java
++++ b/java/tinydroid/Misc.java
+@@ -152,7 +152,7 @@ public final class Misc {
+         private static final File F = new File("/data/system/clip");
+         private ClipData d; private boolean known;
+         private final List<IOnPrimaryClipChangedListener> ears = new java.util.concurrent.CopyOnWriteArrayList<>();
+-        private synchronized ClipData clip() { if (!known) { if (F.exists()) try { d = ClipData.newPlainText("", Apps.read(F)); } catch (java.io.IOException e) { } known = true; } return d; }
++        private synchronized ClipData clip() { if (!known) { if (F.exists()) try { d = ClipData.newPlainText("", Apps.read(F)); } catch (java.io.IOException e) { } known = true; stamp = F.lastModified(); } return d; }
+         private static CharSequence text(ClipData c) { return c == null || c.getItemCount() == 0 ? null : c.getItemAt(0).getText(); }
+         /** Another one like it, as if it had gone to another process and back: whoever changes his text afterwards does not change this */
+         private static ClipData copy(ClipData c) {
+@@ -160,8 +160,11 @@ public final class Misc {
+             Parcel p = Parcel.obtain();
+             try { c.writeToParcel(p, 0); p.setDataPosition(0); return ClipData.CREATOR.createFromParcel(p); } finally { p.recycle(); }
+         }
+-        private void set(ClipData c) { ClipData n = copy(c); CharSequence t = text(n); byte[] b = t == null ? null : t.toString().getBytes(); synchronized (this) { d = n; known = true; if (b == null) F.delete(); else Apps.write(F, b); } for (IOnPrimaryClipChangedListener l : ears) try { l.dispatchPrimaryClipChanged(); } catch (RemoteException e) { } }
++        private void set(ClipData c) { ClipData n = copy(c); CharSequence t = text(n); byte[] b = t == null ? null : t.toString().getBytes(); synchronized (this) { d = n; known = true; if (b == null) F.delete(); else Apps.write(F, b); stamp = F.lastModified(); } for (IOnPrimaryClipChangedListener l : ears) try { l.dispatchPrimaryClipChanged(); } catch (RemoteException e) { } }
+         public void setPrimaryClip(ClipData c, String p, int u) { set(c); CharSequence t = text(c); if (t != null && t.length() > 0 && t.length() <= 1 << 20) Sys.host("clip " + t); }
++        /** Another app may have copied something meanwhile. */
++        static void again() { Clip c = (Clip) Services.get("clipboard"); synchronized (c) { if (c.known && c.stamp != F.lastModified()) c.known = false; } }
++        private long stamp;
+         /** From the host: somebody pastes what he has copied outside of the device */
+         static void arrive(String s) { ((Clip) Services.get("clipboard")).set(ClipData.newPlainText("", s)); }
+         public void clearPrimaryClip(String p, int u) { set(null); }

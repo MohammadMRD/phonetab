@@ -119,7 +119,7 @@ export function SettingsPanel() {
       </Section>
 
       <Section title="Notifications">
-        <Row label="Show them on this computer" hint="While you look at something else. Only the app in front can notify you." htmlFor="notify">
+        <Row label="Show them on this computer" hint="While you look at something else. A click brings the app in front." htmlFor="notify">
           <Switch id="notify" checked={s.notify} onCheckedChange={on => void notify(on)} />
         </Row>
       </Section>

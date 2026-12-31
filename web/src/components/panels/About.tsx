@@ -24,8 +24,9 @@ export function About() {
           <li>Web pages inside of apps need the local server of PhoneTab, and Chrome on that computer.</li>
           <li>No camera. The microphone works in most apps that record, but not in all.</li>
           <li>All of an app shares one processor, where a phone has eight, so heavy ones are slower. The first start of a large app can take half a minute.</li>
-          <li>Only single .apk files can be opened, not .xapk, .apks or .apkm.</li>
-          <li>No services of Google, and no Play Store.</li>
+          <li>No Play Store. microG, under Settings, stands in for the services of Google in some apps.</li>
+          <li>Bluetooth only in Chrome and Edge, and only with devices of Bluetooth Low Energy.</li>
+          <li>One app is on the screen at a time. Of those that you left, only what plays, loads or shows a notification for its work goes on.</li>
           <li>One device runs at a time. A second tab waits for the first to close.</li>
         </ul>
       </Section>

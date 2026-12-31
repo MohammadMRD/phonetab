@@ -100,6 +100,10 @@ export interface FromDevice {
   blue?: string
   /** a notification: its key, title and text */
   note?: [string, string, string]
+  /** the app that it comes from, if that is not the one in front */
+  behind?: string
+  /** apps that wait in memory, and whether they go on there */
+  aside?: { path: string; works: boolean }[]
   /** the key of one that is gone */
   unnote?: string
   /** a file that an app hands out: its name; what is in it is `blob` */

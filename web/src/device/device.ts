@@ -35,6 +35,8 @@ export interface DeviceState {
   listening: boolean
   /** an app wants to know how the device moves */
   sensing: boolean
+  /** apps that were left and wait in memory; those that work go on there */
+  aside: { path: string; works: boolean }[]
   /** an app looks for Bluetooth devices, and for which */
   seeking: Want[] | null
   /** crashes and stops in the log that nobody has looked at yet */
@@ -67,7 +69,7 @@ const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
   phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
-  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, seeking: null, unseen: 0,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, aside: [], seeking: null, unseen: 0,
 })
 
 export const deviceState = createStore<DeviceState>(blank())
@@ -215,7 +217,6 @@ export class Device {
       deviceState.patch({ progress: { got: d.load, of: d.of ?? d.load, what: d.what ? (path ? appId(path) : 'the app') : 'the system' } })
     } else if (d.starting !== undefined) {
       this.setWriting(false)
-      this.forgetNotes()
       this.blue.end()
       deviceState.set(s => ({ ...s, seeking: null, phase: 'starting', app: d.starting!, drawn: false, since: performance.now(), progress: null, problem: '' }))
     } else if (d.taken) deviceState.patch({ phase: 'taken', progress: null })
@@ -232,7 +233,8 @@ export class Device {
     } else if (d.installed) deviceState.patch({ installed: d.installed })
     else if (d.blue) void this.blue.order(d.blue)
     else if (d.clip !== undefined) this.copied(d.clip)
-    else if (d.note) this.notify(d.note)
+    else if (d.note) this.notify(d.note, d.behind)
+    else if (d.aside) deviceState.patch({ aside: d.aside })
     else if (d.unnote !== undefined) this.notes.get(d.unnote)?.close()
     else if (d.file !== undefined && d.blob) download(d.blob, d.file)
     else if (d.unkept !== undefined) toast.error('The file could not be put into the device', { description: d.unkept })
@@ -317,8 +319,10 @@ export class Device {
   }
 
   /** Shown outside of the page while nobody looks at it. In the page there is the status bar of the device. */
-  private notify([key, title, body]: [string, string, string]) {
-    if (!settings.get().notify || document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') return
+  private notify([key, title, body]: [string, string, string], behind = '') {
+    if (!settings.get().notify) return
+    if (behind && document.hasFocus()) { toast(title || 'PhoneTab', { id: key, description: body, action: { label: 'Open', onClick: () => this.send({ t: 'note', key }) } }); return }
+    if (document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') return
     // (browsers on phones have no such constructor)
     try {
       const note = new Notification(title || 'PhoneTab', { body, tag: key, icon: new URL('brand/icon-192.png', document.baseURI).href })
