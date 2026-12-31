@@ -41,6 +41,8 @@ export type ToDevice =
       quick: boolean
       /** whether there could be a microphone for apps */
       mic: boolean
+      /** and a camera */
+      cam: boolean
       /** whether the browser knows Bluetooth */
       blue: boolean
       /** address of the relay that connections go through; null: there is no network */
@@ -57,6 +59,8 @@ export type ToDevice =
   | { t: 'note'; key: string }
   /** what the microphone hears, 48 kHz; without `pcm`: this page may not listen */
   | { t: 'heard'; pcm?: Int16Array }
+  /** what the camera sees, upright; without `bmp`: this page may not look, or there is no camera */
+  | { t: 'seen'; bmp?: ImageBitmap }
   /** latitude, longitude, and how many metres that may be off */
   | { t: 'place'; at: [number, number, number] | null }
   /** acceleration, turning, and how it is held: x y z, x y z, x y z w */
@@ -77,6 +81,8 @@ export type ToDevice =
 
 export interface FromDevice {
   pcm?: Int16Array
+  /** the app has taken the last picture of the camera */
+  look?: 1
   log?: string
   prio?: number
   stats?: Stats

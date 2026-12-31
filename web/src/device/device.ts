@@ -3,6 +3,7 @@ import { appId, megabytesOfDownload } from '@/lib/format'
 import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
 import { Blue, hasBluetooth, type Want } from './blue'
+import { watch, type Watch } from './camera'
 import { follow } from './motion'
 import { followPad, rumble } from './pad'
 import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice, isApp } from './protocol'
@@ -33,6 +34,8 @@ export interface DeviceState {
   recording: boolean
   /** an app hears what the microphone hears */
   listening: boolean
+  /** an app sees what the camera sees */
+  watching: boolean
   /** an app wants to know how the device moves */
   sensing: boolean
   /** apps that were left and wait in memory; those that work go on there */
@@ -69,7 +72,7 @@ const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
   phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
-  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, aside: [], seeking: null, unseen: 0,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, watching: false, sensing: false, aside: [], seeking: null, unseen: 0,
 })
 
 export const deviceState = createStore<DeviceState>(blank())
@@ -121,6 +124,7 @@ export class Device {
   private deafen: (() => void) | null = null
   private wants = false
   private asking: Promise<MediaStream> | null = null
+  private eye: Watch | null = null
   private pinching: { x: number; y: number; apart: number } | null = null
   private lifting = 0
   private typed = ''
@@ -178,7 +182,7 @@ export class Device {
       {
         t: 'init', canvas: screen, dpi: options.dpi, wasm: RUNTIME + 'tinydroid.wasm',
         packs: list.packs.map(p => ({ url: RUNTIME + p.file, size: p.size })),
-        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, mic: !!navigator.mediaDevices?.getUserMedia, blue: hasBluetooth(), ...(open ? { open } : {}),
+        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, mic: !!navigator.mediaDevices?.getUserMedia, cam: !!navigator.mediaDevices?.getUserMedia, blue: hasBluetooth(), ...(open ? { open } : {}),
       },
       [screen],
     )
@@ -187,6 +191,7 @@ export class Device {
   dispose() {
     this.stopRecording()
     void this.listenFor(false)
+    this.watchFor(false)
     this.moveFor(false)
     this.blue.end()
     this.ending.abort()
@@ -210,6 +215,7 @@ export class Device {
 
   private hear(d: FromDevice) {
     if (d.pcm) return this.play(d.pcm)
+    if (d.look) return this.eye?.next()
     if (d.log !== undefined) return log(d.log, d.prio)
     if (d.stats) return this.count(d.stats)
     if (d.load !== undefined) {
@@ -267,6 +273,7 @@ export class Device {
     else if (kind === 'sense') this.moveFor(value === '1')
     else if (kind === 'shake') this.vibrate(value.split(' ').map(Number))
     else if (kind === 'mic') void this.listenFor(value === '1')
+    else if (kind === 'cam') this.watchFor(rest[0] === '1', rest[1] === '1')
     else if (kind === 'place') {
       settings.patch({ panel: 'settings' })
       toast('The app wants to know where the device is', { description: settings.get().place === 'off' ? 'Choose what apps are told under Location, then go back to the app.' : 'A location is set. Allow the app to know it, if it asks.' })
@@ -601,6 +608,27 @@ export class Device {
       const refused = e instanceof DOMException && e.name === 'NotAllowedError'
       toast.error(refused ? 'The browser does not let this page hear the microphone' : 'There is no microphone to listen to', { description: refused ? 'The app hears silence. Allow the microphone for this site, then start again in the app.' : undefined })
     }
+  }
+
+  /** An app looks through the camera in front or the one at the back, or none does any more. The browser asks before it lets this page see anything. */
+  private watchFor(on: boolean, front = false) {
+    this.eye?.stop()
+    this.eye = null
+    deviceState.patch({ watching: false })
+    if (!on) return
+    const eye = watch(front, (picture, why) => {
+      if (this.eye !== eye) return picture?.close()
+      if (picture) {
+        if (!deviceState.get().watching) deviceState.patch({ watching: true })
+        return this.send({ t: 'seen', bmp: picture }, [picture])
+      }
+      this.eye = null
+      deviceState.patch({ watching: false })
+      this.send({ t: 'seen' })
+      const refused = why instanceof DOMException && why.name === 'NotAllowedError'
+      toast.error(refused ? 'The browser does not let this page use the camera' : 'There is no camera to use', { description: refused ? 'Allow the camera for this site, then open it again in the app.' : undefined })
+    })
+    this.eye = eye
   }
 
   setVolume(volume: number) {

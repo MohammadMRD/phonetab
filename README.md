@@ -17,7 +17,7 @@ PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid),
 - **The network**, through a small relay.
 - **Web pages inside of apps**, shown by the Chrome of your computer.
 - **microG** as a switch, for apps that ask for Google Play Services.
-- **What a phone has around it**: files, the clipboard, notifications, the microphone, a place, motion, controllers and Bluetooth, each through what the browser offers.
+- **What a phone has around it**: files, the clipboard, notifications, the microphone, the camera, a place, motion, controllers and Bluetooth, each through what the browser offers.
 - **Several apps** at once: they wait in memory, or go on behind the one in front.
 
 Most of them have conditions: see [what does not work](#what-does-not-work).
@@ -35,6 +35,7 @@ Most of them have conditions: see [what does not work](#what-does-not-work).
 | **Exchange files** | Drop any other file on the page and it is in the downloads of the device. To get one out, share it in an app and choose "Save to this computer". |
 | **Copy and paste** | What you copy in an app is in the clipboard of your computer. Apps see what you copied elsewhere only once you paste it. |
 | **Be notified** | Your browser can show what apps notify about, while you look at something else. A click brings the app in front. Off until you turn it on. |
+| **Take photos** | Apps can look through your webcam, or the cameras of a phone. The app asks first, then the browser does. The page shows when it is on, and it goes off when you leave the app. |
 | **Speak** | Apps can hear the microphone. The app asks first, then the browser does, and the page shows when it is on. |
 | **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
 | **Tilt and shake it** | Apps feel how the device is held: a phone's browser says how the phone moves, and on a computer a small pad tilts it as long as an app wants to know. When an app vibrates, the phone does, or your controller, or the picture shakes. |
@@ -53,7 +54,7 @@ Read this before you expect a phone.
 - **The network needs a relay.** A web page cannot open connections, so something has to do it for the apps. `make run` and `make dev` have a relay built in. A copy of the page on a plain web host has none, and apps are offline there ([more](#the-network)).
 - **It is slower than a phone.** Code that runs often is translated into WebAssembly, but everything shares one processor, where a phone has eight. A first start of a large app can take half a minute.
 - **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
-- No camera. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
+- The camera works for apps that use `camera2` or the old `Camera`, and for apps that ask the system for a photo; nothing records video. It was tried with the test camera of a browser only. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
 - Bluetooth: no headphones, keyboards or other devices of classic Bluetooth, and a device opens only those of its services that are in the standard, widely used, or named in the code of the app. It was tried with a simulated device only.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
 - One app is on the screen at a time. An app behind it goes on only while it has a visible service, a download or sound, and after a reload none does until you open it. Alarms and push messages do not wake an app.
@@ -93,7 +94,7 @@ web/                          the page: React, TypeScript, Tailwind, shadcn/ui  
 |---|---|
 | [web/src/device/protocol.ts](web/src/device/protocol.ts) | the messages, and how keys, wheels and text fields become them |
 | [web/src/device/device.ts](web/src/device/device.ts) | one run of the device: canvas, worker, input, sound, pictures, and what the page knows about it |
-| [web/src/device/motion.ts](web/src/device/motion.ts), [pad.ts](web/src/device/pad.ts), [blue.ts](web/src/device/blue.ts) | motion, controllers and Bluetooth of the browser, as the device wants them |
+| [web/src/device/motion.ts](web/src/device/motion.ts), [pad.ts](web/src/device/pad.ts), [camera.ts](web/src/device/camera.ts), [blue.ts](web/src/device/blue.ts) | motion, controllers, the camera and Bluetooth of the browser, as the device wants them |
 | [web/src/components/](web/src/components) | the stage with the phone, the rail, and the panels |
 | [web/mock-runtime/](web/mock-runtime) | a stand-in that speaks the same messages and runs no Android, for development and tests |
 
@@ -120,7 +121,7 @@ The relay in `make run` and `make dev` serves its own page and nobody else's, an
 
 ## Changing the runtime
 
-**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `core/mic.rs` and `core/sense.rs` are the microphone and the sensors of motion, `patches/` has the lines that change in Tinydroid's own files, among them how apps wait and take turns (`web/www/device.js`), and `java/` is the part of the system that apps talk to: microG, the location, the clipboard, notifications, controllers and Bluetooth. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
+**The changes to Tinydroid** are in [runtime/](runtime): `core/wj.rs` translates Java code and `core/jit/` ARM64 code (`tools/armtest.mjs` compares that with the interpreter), `www/gl.js` is OpenGL ES 3 on WebGL 2, `www/net.js` and `src/os.rs` are the connections, `core/mic.rs`, `core/camera.rs` and `core/sense.rs` are the microphone, the camera and the sensors of motion, `patches/` has the lines that change in Tinydroid's own files, among them how apps wait and take turns (`web/www/device.js`), and `java/` is the part of the system that apps talk to: microG, the location, the clipboard, notifications, the camera, controllers and Bluetooth. If an app misbehaves, open the page with `?interpret`: that runs it without the translation, and tells where to look. `make runtime` compiles the changes in Docker and puts the program into `dist/`; the packs with Android and the apps stay as they are. `scripts/java.sh <source tree of Tinydroid>` builds the Java part with the Android SDK on your computer and renews the packs.
 
 **Another version of Tinydroid.**
 

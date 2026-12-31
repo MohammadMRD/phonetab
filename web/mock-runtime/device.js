@@ -87,6 +87,7 @@ const on = {
   note() { },
   place() { },
   heard() { },
+  seen(m) { m.bmp?.close(); },
   save() { },
   sound() { },
 };

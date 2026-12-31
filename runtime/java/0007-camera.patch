@@ -1,0 +1,149 @@
+diff --git a/java/tinydroid/Ask.java b/java/tinydroid/Ask.java
+index ac17c78..adace13 100644
+--- a/java/tinydroid/Ask.java
++++ b/java/tinydroid/Ask.java
+@@ -11,15 +11,15 @@ import java.util.*;
+ import static tinydroid.Sys.tr;
+ 
+ /**
+- * Asks whether an app may see the contacts, the calendar, the messages or the calls of this device, whether it is to be the one for messages, and which account it means. Camera,
+- * and phone are refused without a question, because there are none here, and so are the microphone, if the host has none to offer, and the place as long as nobody says where the device is.
++ * Asks whether an app may see the contacts, the calendar, the messages or the calls of this device, whether it is to be the one for messages, and which account it means. The
++ * phone is refused without a question, because there is none here, and so are the microphone and the camera, if the host has none to offer, and the place as long as nobody says where the device is.
+  */
+ public final class Ask extends Activity {
+     static final class Group {
+         final String name; final String[] perms;
+         Group(String name, String... perms) { this.name = name; this.perms = perms; for (int i = 0; i < perms.length; i++) perms[i] = "android.permission." + perms[i]; }
+         boolean of(String p) { return Arrays.asList(perms).contains(p); }
+-        String label() { switch (name) { case "CONTACTS": return tr("Contacts"); case "CALENDAR": return tr("Calendar"); case "SMS": return tr("SMS"); case "LOCATION": return tr("Location"); case "MICROPHONE": return tr("Microphone"); default: return tr("Call logs"); } }
++        String label() { switch (name) { case "CONTACTS": return tr("Contacts"); case "CALENDAR": return tr("Calendar"); case "SMS": return tr("SMS"); case "LOCATION": return tr("Location"); case "MICROPHONE": return tr("Microphone"); case "CAMERA": return tr("Camera"); default: return tr("Call logs"); } }
+         /** What a phone asks, word for word */
+         String asks(String app) {
+             switch (name) {
+@@ -27,6 +27,7 @@ public final class Ask extends Activity {
+                 case "CALENDAR": return tr("Allow {0} to access your calendar?", app);
+                 case "SMS": return tr("Allow {0} to send and view SMS messages?", app);
+                 case "MICROPHONE": return tr("Allow {0} to record audio?", app);
++                case "CAMERA": return tr("Allow {0} to take pictures and record video?", app);
+                 case "LOCATION": return tr("Allow {0} to access this device\u2019s location?", app);
+                 default: return tr("Allow {0} to access your phone call logs?", app);
+             }
+@@ -49,6 +50,7 @@ public final class Ask extends Activity {
+         new Group("CALL_LOG", "READ_CALL_LOG", "WRITE_CALL_LOG", "PROCESS_OUTGOING_CALLS"),
+         new Group("LOCATION", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION"),
+         new Group("MICROPHONE", "RECORD_AUDIO"),
++        new Group("CAMERA", "CAMERA"),
+     };
+     /** Comes with a role only */
+     static final Group PHONE = new Group("PHONE", "READ_PHONE_STATE", "READ_PHONE_NUMBERS", "CALL_PHONE", "ANSWER_PHONE_CALLS");
+@@ -74,7 +76,7 @@ public final class Ask extends Activity {
+     /** What somebody has to be asked about; a group that the app has already grows without a question. */
+     static ArrayList<Group> open(String[] names) {
+         ArrayList<Group> l = new ArrayList<>();
+-        if (names != null) for (Group g : GROUPS) if ((!g.name.equals("LOCATION") || Places.known() || Blue.wants()) && (!g.name.equals("MICROPHONE") || Sys.hears())) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
++        if (names != null) for (Group g : GROUPS) if ((!g.name.equals("LOCATION") || Places.known() || Blue.wants()) && (!g.name.equals("MICROPHONE") || Sys.hears()) && (!g.name.equals("CAMERA") || Cam.there())) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
+         return l;
+     }
+     static boolean explain(String perm) { for (Group g : GROUPS) if (g.of(perm)) return !Pm.granted.contains(perm) && g.refused() == 1; return false; }
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index 64e85f0..7dcf21a 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -252,18 +252,20 @@ public abstract class Pm extends IPackageManager.Stub {
+     public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
++    private static final String[] CAMERA = { PackageManager.FEATURE_CAMERA, PackageManager.FEATURE_CAMERA_ANY, PackageManager.FEATURE_CAMERA_FRONT, PackageManager.FEATURE_CAMERA_AUTOFOCUS };
+     private static final String[] BLUE = { "android.hardware.bluetooth", "android.hardware.bluetooth_le" };
+     private static final String[] MOTION = { "android.hardware.sensor.accelerometer", "android.hardware.sensor.gyroscope", "android.hardware.sensor.compass", "android.hardware.gamepad" };
+     private static boolean moves() { return android.os.SystemProperties.getBoolean("tinydroid.moves", false); }
+     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
+     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
+-    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(MOTION).contains(f) && moves() || Arrays.asList(BLUE).contains(f) && Blue.able() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
++    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(MOTION).contains(f) && moves() || Arrays.asList(CAMERA).contains(f) && Cam.there() || Arrays.asList(BLUE).contains(f) && Blue.able() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+     public ParceledListSlice getSystemAvailableFeatures() {
+         ArrayList<FeatureInfo> l = new ArrayList<>();
+         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
+         if (phone()) Collections.addAll(n, PHONE);
+         if (Sys.hears()) n.add(PackageManager.FEATURE_MICROPHONE);
+         if (moves()) Collections.addAll(n, MOTION);
++        if (Cam.there()) Collections.addAll(n, CAMERA);
+         if (Blue.able()) Collections.addAll(n, BLUE);
+         if (Places.known()) Collections.addAll(n, Places.FEATURES);
+         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
+diff --git a/java/tinydroid/Services.java b/java/tinydroid/Services.java
+index 1c41929..a004ea6 100644
+--- a/java/tinydroid/Services.java
++++ b/java/tinydroid/Services.java
+@@ -58,6 +58,7 @@ public final class Services {
+             case "appops": return Sys.implement(Ops.class);
+             case "power": return Sys.implement(Misc.Power.class);
+             case "location": return Sys.implement(Places.class);
++            case "media.camera": if (Cam.there()) return Sys.implement(Cam.class); break;
+             case "connectivity": return Sys.implement(Misc.Net.class);
+             case "netpolicy": return Sys.implement(Misc.Policy.class);
+             case "network_management": return Sys.implement(Misc.Wires.class);
+diff --git a/java/tinydroid/Store.java b/java/tinydroid/Store.java
+index fdc1071..81def37 100644
+--- a/java/tinydroid/Store.java
++++ b/java/tinydroid/Store.java
+@@ -178,14 +178,14 @@ public final class Store {
+     // ---- screens of the system, which run in the process of the app ----
+     static boolean ours(String cls) { return cls.startsWith("tinydroid."); }
+     /** Those that can be asked for by name */
+-    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
++    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Snap", "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
+     static ActivityInfo screen(String cls) {
+         ActivityInfo a = new ActivityInfo();
+         ApplicationInfo p = a.applicationInfo = new ApplicationInfo();
+         // without a source of its own it gets the resources of the framework and nothing else
+         p.packageName = a.packageName = "android"; p.processName = a.processName = Pm.get().app.applicationInfo.processName; p.uid = Pm.UID; p.targetSdkVersion = 30; p.minSdkVersion = 30; p.dataDir = p.credentialProtectedDataDir = p.deviceProtectedDataDir = "/data/system"; p.enabled = true; p.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE | ApplicationInfo.FLAG_SUPPORTS_RTL;
+         a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = tr("Files");
+-        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
++        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals("tinydroid.Snap") && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
+         a.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN;
+         // where the language is chosen everything is written anew in it
+         a.configChanges = cls.equals(Place.PAGE) ? ~(ActivityInfo.CONFIG_LOCALE | ActivityInfo.CONFIG_LAYOUT_DIRECTION) : -1;
+@@ -202,6 +202,7 @@ public final class Store {
+         if (a == null || p != null && !p.endsWith(".documentsui")) return null;
+         switch (a) {
+             case Crop.ACTION: return "tinydroid.Crop";
++            case android.provider.MediaStore.ACTION_IMAGE_CAPTURE: case android.provider.MediaStore.ACTION_IMAGE_CAPTURE_SECURE: return Cam.there() ? "tinydroid.Snap" : null;
+             case android.app.DownloadManager.ACTION_VIEW_DOWNLOADS: return "tinydroid.Downloads";
+             case Intent.ACTION_GET_CONTENT: case Intent.ACTION_OPEN_DOCUMENT: case Intent.ACTION_CREATE_DOCUMENT: case Intent.ACTION_OPEN_DOCUMENT_TREE: case "android.provider.action.PICK_IMAGES": return "tinydroid.Pick";
+             case Intent.ACTION_PICK: { Uri u = i.getData(); return u != null && MEDIA.equals(u.getAuthority()) || t != null && (t.startsWith("image/") || t.startsWith("video/") || t.startsWith("audio/")) ? "tinydroid.Pick" : null; }
+diff --git a/lang/id.txt b/lang/id.txt
+index c40516d..d3de292 100644
+--- a/lang/id.txt
++++ b/lang/id.txt
+@@ -812,6 +812,12 @@ Tidak ada telepon di sini
+ This device has no camera
+ Tidak ada kamera di sini
+ 
++Allow {0} to take pictures and record video?
++Izinkan {0} mengambil gambar dan merekam video?
++
++Take photo
++Ambil foto
++
+ There is no SMS app yet
+ Belum ada aplikasi untuk SMS
+ 
+diff --git a/lang/zh-CN.txt b/lang/zh-CN.txt
+index 093057f..9c529bf 100644
+--- a/lang/zh-CN.txt
++++ b/lang/zh-CN.txt
+@@ -812,6 +812,12 @@ This device can't make phone calls
+ This device has no camera
+ 此设备没有摄像头
+ 
++Allow {0} to take pictures and record video?
++允许“{0}”拍摄照片和录制视频吗？
++
++Take photo
++拍照
++
+ There is no SMS app yet
+ 尚未安装短信应用
+ 
