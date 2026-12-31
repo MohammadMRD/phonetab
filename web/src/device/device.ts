@@ -25,7 +25,7 @@ export interface DeviceState {
   bootMs: number | null
   problem: string
   recording: boolean
-  /** errors in the log that nobody has looked at yet */
+  /** crashes and stops in the log that nobody has looked at yet */
   unseen: number
 }
 
@@ -64,7 +64,6 @@ let lineId = 0
 function log(text: string, prio = 4) {
   logs.push({ id: ++lineId, at: Date.now(), prio, text })
   if (logs.length > LOG_LIMIT) logs.splice(0, LOG_LIMIT / 4)
-  if (prio >= 6) deviceState.set(s => ({ ...s, unseen: s.unseen + 1 }))
   logTick.set(n => n + 1)
 }
 export function clearLogs() {
@@ -189,7 +188,10 @@ export class Device {
   private event(e: string) {
     const [kind, ...rest] = e.split(' ')
     const value = rest.join(' ')
-    log(e.slice(0, 1500), kind === 'crash' || kind === 'dead' ? 6 : 4)
+    const broke = kind === 'crash' || kind === 'dead'
+    log(e.slice(0, 1500), broke ? 6 : 4)
+    // Apps write harmless lines as errors, so only what the device itself reports counts as news.
+    if (broke) deviceState.set(s => ({ ...s, unseen: s.unseen + 1 }))
     const { field, canvas } = this
     if (kind === 'typing') {
       this.setWriting(value === '1')

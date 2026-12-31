@@ -72,7 +72,7 @@ export function Performance() {
         <dl>
           <Fact name="Classes loaded">{count(stats.classes)}</Fact>
           <Fact name="Threads">{stats.threads}</Fact>
-          <Fact name="Instructions">{rate ? `${count(rate / 1e6)} million a second` : 'none'}</Fact>
+          <Fact name="Instructions">{rate >= 1e6 ? `${count(rate / 1e6)} million a second` : rate ? `${count(rate)} a second` : 'none'}</Fact>
           {bootMs !== null && <Fact name="Last start">{seconds(bootMs)}</Fact>}
         </dl>
       </Section>

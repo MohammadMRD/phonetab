@@ -27,7 +27,7 @@ export function Rail() {
             <TooltipTrigger asChild>
               <button
                 type="button"
-                aria-label={marked ? `${label}, ${unseen} new errors` : label}
+                aria-label={marked ? `${label}, ${unseen} new ${unseen === 1 ? 'crash' : 'crashes'}` : label}
                 aria-pressed={active}
                 onClick={() => settings.patch({ panel: active ? null : id })}
                 className={cn(

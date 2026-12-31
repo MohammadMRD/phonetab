@@ -11,7 +11,7 @@ Android apps in a browser tab. Open the page, wait for the home screen, and open
 
 PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part and is used unchanged. PhoneTab builds it, and gives it a page to live in.
 
-![The workspace: the list of apps, the device, and its measures](docs/workspace-light.png)
+![The workspace: the list of apps, the home screen of Android 11 in the device, and its measures](docs/workspace-light.png)
 
 ## What you can do with it
 
@@ -24,7 +24,7 @@ PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid),
 | **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |
 | **Make it yours** | Light and dark, three sizes of screen, sound, and a link that starts with an app: `?app=calculator`. |
 
-![The same workspace in the dark, with the figures of the device](docs/workspace-dark.png)
+![The same workspace in the dark, with an app in front and the figures of the device](docs/workspace-dark.png)
 
 ## What does not work
 
@@ -36,6 +36,7 @@ Read this before you expect a phone.
 - No services of Google and no Play Store. Apps that need an account with Google do not get far.
 - Only single `.apk` files, not `.xapk`, `.apks` or `.apkm`.
 - One device at a time. A second tab waits until the first is closed.
+- The clock of the device shows UTC, whatever the time zone of the computer is.
 - The screen of the device is a picture that the runtime draws, so screen readers cannot read what is on it.
 
 Which apps work is a question for Tinydroid: its [list of tried apps](https://github.com/zhinea/tinydroid/blob/main/docs/apps.md) says more.
