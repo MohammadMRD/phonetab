@@ -1,3 +1,34 @@
+diff --git a/core/src/dj/mod.rs b/core/src/dj/mod.rs
+index bdc5886..c61c1a6 100644
+--- a/core/src/dj/mod.rs
++++ b/core/src/dj/mod.rs
+@@ -243,7 +243,7 @@ fn heapf(o: usize) -> Mem { at(15, (offset_of!(Vm, heap) + o) as i32) }
+ pub fn go(vm: &mut Vm, t: &mut Thread, budget: &mut i32) -> Stop {
+     if vm.dj.state != 2 || cfg!(feature = "trace") && vm.trace & T_CALL != 0 {
+         // small apps are done before it is worth anything: they do not pay for it
+-        if vm.dj.state == 1 || vm.dj.state == 3 && !busy(vm) || cfg!(feature = "trace") && vm.trace & T_CALL != 0 || !first(vm) { return unsafe { exec(vm, t, budget) }; }
++        if vm.dj.state == 1 || vm.dj.state == 3 && !busy(vm) || cfg!(feature = "trace") && vm.trace & T_CALL != 0 || !first(vm) { return unsafe { exec::<false>(vm, t, budget) }; }
+     }
+     let m = *t.w(t.fp + F_METHOD);
+     let f = vm.mth(m).flags;
+@@ -259,7 +259,7 @@ pub fn go(vm: &mut Vm, t: &mut Thread, budget: &mut i32) -> Stop {
+     let all = chunk.min(*budget);
+     let mut b = all;
+     (vm.dj.rest, vm.dj.lent) = (*budget - all, 0);
+-    let s = unsafe { exec(vm, t, &mut b) };
++    let s = unsafe { exec::<false>(vm, t, &mut b) };
+     *budget = b + vm.dj.rest;
+     // coming and going is work, too
+     vm.dj.tick -= all - b - vm.dj.lent + 4;
+@@ -1047,7 +1047,7 @@ fn code(vm: &mut Vm, t: &mut Thread, mut to: u64, budget: &mut i32) -> Stop {
+                 again(vm, m);
+                 let mut b = 1.min(*budget);
+                 let rest = std::mem::replace(&mut vm.dj.rest, -1);
+-                let s = unsafe { exec(vm, t, &mut b) };
++                let s = unsafe { exec::<false>(vm, t, &mut b) };
+                 vm.dj.rest = rest;
+                 *budget -= 1 - b;
+                 if b <= 0 { if let Stop::Yield = s { return Stop::Switch; } }
 diff --git a/core/src/gl/host.rs b/core/src/gl/host.rs
 index 6fffcae..bb677b2 100644
 --- a/core/src/gl/host.rs
