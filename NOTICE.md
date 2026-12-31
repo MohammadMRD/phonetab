@@ -10,7 +10,11 @@ The runtime that the workflow builds and the page runs is the work of others, un
 | Parts of Android 11 (AOSP) | mostly Apache 2.0, others in the text | `runtime/NOTICE-android.txt` |
 | Classes from OpenJDK | GPL 2 with the Classpath Exception | source: `runtime/openjdk-classes-src.tar.gz` |
 
+If it is there, `runtime/microg/` has [microG](https://github.com/microg/GmsCore) v0.3.19.252432 (Apache License 2.0), without its native libraries, maps and models; `scripts/microg.sh` says what is left out.
+
 Keep these files together with every copy of the runtime.
+
+The program is a changed version of Tinydroid. The changes are in [runtime/](runtime), and are under Tinydroid's licence where they become part of it.
 
 > Required Notice: Copyright The Tinydroid Authors (https://github.com/zhinea/tinydroid)
 >

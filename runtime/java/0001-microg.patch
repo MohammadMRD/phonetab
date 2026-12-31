@@ -1,0 +1,137 @@
+diff --git a/java/tinydroid/Am.java b/java/tinydroid/Am.java
+index 52b59e0..344a47c 100644
+--- a/java/tinydroid/Am.java
++++ b/java/tinydroid/Am.java
+@@ -93,7 +93,7 @@ public abstract class Am extends IActivityManager.Stub {
+         boolean all = c == null || i.getComponent() != null || i.getPackage() != null || (i.getFlags() & Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND) != 0 || Pm.get().app.applicationInfo.targetSdkVersion < 26 || related(perms);
+         if (Pm.get().app != null && all && (i.getFlags() & Intent.FLAG_RECEIVER_REGISTERED_ONLY) == 0) for (ResolveInfo r : Pm.get().receivers(i, type, 0)) {
+             // those of other processes would be woken for news from the system; what the app sends to one of them arrives
+-            if (i.getComponent() == null && !Pm.main(r.activityInfo.processName)) continue;
++            if (i.getComponent() == null && !Pm.main(r.activityInfo.processName) && !Gms.runs(r.activityInfo.packageName)) continue;
+             if (c != null && !holds(r.activityInfo.permission)) { Log.w("BroadcastQueue", "Permission Denial: broadcasting " + i + " requires " + r.activityInfo.permission + " due to receiver " + r.activityInfo.name); continue; }
+             named.add(r);
+         }
+@@ -215,7 +215,7 @@ public abstract class Am extends IActivityManager.Stub {
+             ServiceInfo x = find(i, type);
+             if (x == null) return null;
+             ComponentName n = new ComponentName(x.packageName, x.name);
+-            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
++            synchronized (svcs) { if (!Pm.main(x.processName) && !Gms.runs(x.packageName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
+             synchronized (svcs) {
+                 Svc s = svc(x);
+                 s.started = true;
+diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
+index 6bca34a..2bb0eda 100644
+--- a/java/tinydroid/Atm.java
++++ b/java/tinydroid/Atm.java
+@@ -411,7 +411,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         if (r != null && r.activityInfo.name.equals(Pm.WHICH)) return start(Share.which(i, type), null, to, req, who, wish);
+         if (r == null && i.getComponent() != null) r = Pm.get().someone(i, type, 0);
+         if (r != null && (r.activityInfo.name.equals(Pm.WEB) || r.activityInfo.name.equals(Pm.PAGE))) r = null;
+-        if (r == null || !r.activityInfo.packageName.equals(Pm.get().app.packageName)) {
++        if (r == null || !r.activityInfo.packageName.equals(Pm.get().app.packageName) && !Gms.runs(r.activityInfo.packageName)) {
+             // somebody else's: that app takes over, this one is put away
+             String n = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+             Apps.App a = r != null ? Apps.find(r.activityInfo.packageName) : n == null || n.equals(Pm.get().app.packageName) ? null : Apps.find(n);
+@@ -428,7 +428,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         away = false;
+         Act t = top();
+         int f = i.getFlags();
+-        i = new Intent(i);
++        i = Gms.runs(info.packageName) ? Gms.copy(i) : new Intent(i);
+         i.setComponent(new ComponentName(info.packageName, info.name));
+         // everything goes, and it begins anew: also one of which there is only one, and that is there already
+         boolean anew = (f & (Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NEW_TASK)) == (Intent.FLAG_ACTIVITY_CLEAR_TASK | Intent.FLAG_ACTIVITY_NEW_TASK);
+@@ -632,7 +632,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+         Act a = of(t);
+         if (a == null || a.finishing) return a != null;
+         a.finishing = true;
+-        if (a.to != null) result(a.to, a.req, code, data, a.who);
++        if (a.to != null) result(a.to, a.req, code, data != null && Gms.runs(a.info.packageName) ? Gms.copy(data) : data, a.who);
+         // a page of ours only brings an answer from another process
+         if (a.back && a == resumed && !Store.ours(a.info.name) && anew()) return true;
+         if (a == resumed || a == pausing) next(); else destroy(a);
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index 176037a..1a28a32 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -106,6 +106,7 @@ public abstract class Pm extends IPackageManager.Stub {
+         Signature[] s = new Signature[c.length - 1];
+         for (int i = 0; i < s.length; i++) s[i] = new Signature(c[i + 1]);
+         p.mSigningDetails = new PackageParser.SigningDetails(s, c[0][0], null, null);
++        Gms.sign(p);
+     }
+     /** Only a home screen gets to see what else is installed. */
+     boolean home() { if (app != null) for (PackageParser.Activity a : app.activities) for (IntentFilter f : a.intents) if (f.hasCategory(Intent.CATEGORY_HOME)) return true; return false; }
+@@ -142,6 +143,8 @@ public abstract class Pm extends IPackageManager.Stub {
+     }
+     PackageParser.Package pkg(String n) {
+         PackageParser.Package p = pkgs.get(n);
++        // microG, if it is installed, is there for every app, as Google's services are on a phone that has them
++        if (p == null && app != null && Gms.named(n)) p = Gms.pkg(n);
+         if (p == null && n != null && !"android".equals(n) && sees()) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); pkgs.put(n, p); } catch (Exception e) { return null; } }
+         if (p == null && "android".equals(n)) {
+             try {
+@@ -269,7 +272,7 @@ public abstract class Pm extends IPackageManager.Stub {
+     public boolean hasSigningCertificate(String n, byte[] cert, int type) { return signed(pkg(n), cert, type); }
+     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
+     /** Does the app that asks know this package? */
+-    private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || sees() && Apps.find(n) != null; }
++    private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || Gms.named(n) && pkg(n) != null || sees() && Apps.find(n) != null; }
+     public String getInstallerPackageName(String n) {
+         // (stores ask about one app after the other, and to look for one takes a file for each that is installed: once is enough)
+         Apps.App a = sees() || app != null && app.packageName.equals(n) ? Apps.find(n) : null;
+@@ -318,7 +321,10 @@ public abstract class Pm extends IPackageManager.Stub {
+     }
+     public ProviderInfo resolveContentProvider(String auth, int flags, int user) {
+         if (app != null) for (PackageParser.Provider a : app.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.equals(auth)) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
+-        return Store.info(auth);
++        ProviderInfo own = Store.info(auth);
++        PackageParser.Package p = own == null && app != null ? pkg(Gms.GMS) : null;
++        if (p != null && p != app) for (PackageParser.Provider a : p.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.equals(auth)) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
++        return own;
+     }
+     List<ProviderInfo> providers() {
+         ArrayList<ProviderInfo> l = new ArrayList<>();
+@@ -365,12 +371,14 @@ public abstract class Pm extends IPackageManager.Stub {
+     static boolean main(String proc) { return proc == null || proc.equals(get().app.applicationInfo.processName); }
+ 
+     static int match(IntentFilter f, Intent i, String type) { return f.match(i.getAction(), type, i.getScheme(), i.getData(), i.getCategories(), "tinydroid"); }
+-    private <C extends PackageParser.Component<? extends IntentFilter>> void find(List<C> from, Intent i, String type, int flags, List<ResolveInfo> out, Conv<C> f) {
++    /** Whose components an intent means: those of the app, or those of microG if it names that */
++    private PackageParser.Package of(Intent i) { String n = i.getComponent() != null ? i.getComponent().getPackageName() : i.getSelector() != null ? i.getSelector().getPackage() : i.getPackage(); PackageParser.Package p = app != null && Gms.runs(n) ? pkg(n) : null; return p != null ? p : app; }
++    private <C extends PackageParser.Component<? extends IntentFilter>> void find(String in, List<C> from, Intent i, String type, int flags, List<ResolveInfo> out, Conv<C> f) {
+         ComponentName want = i.getComponent();
+         Intent k = i.getSelector() != null ? i.getSelector() : i;
+         // one that says nothing is for nobody
+         if (want == null && k.getAction() == null && k.getScheme() == null && type == null && k.getType() == null) return;
+-        if (k.getPackage() != null && !k.getPackage().equals(app.packageName) || want != null && !want.getPackageName().equals(app.packageName)) return;
++        if (k.getPackage() != null && !k.getPackage().equals(in) || want != null && !want.getPackageName().equals(in)) return;
+         for (C c : from) {
+             ComponentInfo ci = f.info(c);
+             if (want != null) { if (want.getClassName().equals(ci.name) && want.getPackageName().equals(ci.packageName)) { ResolveInfo r = f.make(c, flags); r.match = 0x100000; out.add(r); } continue; }
+@@ -408,7 +416,7 @@ public abstract class Pm extends IPackageManager.Stub {
+         ArrayList<ResolveInfo> l = new ArrayList<>();
+         String s = Store.answers(i, type);
+         if (s != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(s); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
+-        if (app != null) find(app.activities, i, type, flags, l, act);
++        PackageParser.Package p = of(i); if (p != null) find(p.packageName, p.activities, i, type, flags, l, act);
+         // every phone has a home screen, and apps ask which one before they offer it something
+         if (l.isEmpty() && i.hasCategory(Intent.CATEGORY_HOME) && Intent.ACTION_MAIN.equals(i.getAction()) && i.getComponent() == null && i.getPackage() == null) { Apps.App a = new Apps.App(); a.pkg = "id.tinydroid.home"; a.main = a.pkg + ".Home"; a.label = "Tinydroid"; a.file = "/system/app/home.apk"; a.system = true; a.target = 30; ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(a); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
+         // pages of the Play Store, for apps that ask first whether anybody shows them
+@@ -465,12 +473,12 @@ public abstract class Pm extends IPackageManager.Stub {
+         public void showAppDetailsAsUser(android.app.IApplicationThread c, String from, String feat, ComponentName n, android.graphics.Rect at, android.os.Bundle o, android.os.UserHandle u) { Atm.get().start(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", n.getPackageName(), null)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), null, null, -1, null, o); }
+         public void startActivityAsUser(android.app.IApplicationThread c, String from, String feat, ComponentName n, android.graphics.Rect at, android.os.Bundle o, android.os.UserHandle u) { Atm.get().start(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(n).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), null, null, -1, null, o); }
+     }
+-    List<ResolveInfo> receivers(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.receivers, i, type, flags, l, act); return l; }
+-    List<ResolveInfo> services(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.services, i, type, flags, l, srv); return l; }
++    List<ResolveInfo> receivers(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); PackageParser.Package p = of(i); if (p != null) find(p.packageName, p.receivers, i, type, flags, l, act); return l; }
++    List<ResolveInfo> services(Intent i, String type, int flags) { ArrayList<ResolveInfo> l = new ArrayList<>(); PackageParser.Package p = of(i); if (p != null) find(p.packageName, p.services, i, type, flags, l, srv); return l; }
+     public ParceledListSlice queryIntentActivities(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(activities(i, type, flags)); }
+     public ParceledListSlice queryIntentReceivers(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(receivers(i, type, flags)); }
+     public ParceledListSlice queryIntentServices(Intent i, String type, int flags, int user) { return new ParceledListSlice<>(services(i, type, flags)); }
+-    public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } return new ParceledListSlice<>(l); }
++    public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.packageName, app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } return new ParceledListSlice<>(l); }
+     /** Whoever takes it. Several that are equally good: then it is the page that asks which one, by the name that it has on a phone */
+     static final String WHICH = "com.android.internal.app.ResolverActivity";
+     public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) {
