@@ -2,7 +2,7 @@ import { toast } from 'sonner'
 import { appId, megabytesOfDownload } from '@/lib/format'
 import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
-import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice } from './protocol'
+import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice, isApp } from './protocol'
 
 export type Phase = 'loading' | 'starting' | 'running' | 'taken' | 'stopped' | 'failed'
 
@@ -121,6 +121,7 @@ export class Device {
   private gain: GainNode | null = null
   private heard = 0
   private volume = 1
+  private readonly notes = new Map<string, Notification>()
   private recorder: MediaRecorder | null = null
 
   private readonly options: Options
@@ -178,6 +179,7 @@ export class Device {
     this.ending.abort()
     this.worker.terminate()
     void this.audio?.close()
+    this.forgetNotes()
     this.canvas.remove()
     this.field.remove()
   }
@@ -202,6 +204,7 @@ export class Device {
       deviceState.patch({ progress: { got: d.load, of: d.of ?? d.load, what: d.what ? (path ? appId(path) : 'the app') : 'the system' } })
     } else if (d.starting !== undefined) {
       this.setWriting(false)
+      this.forgetNotes()
       deviceState.set(s => ({ ...s, phase: 'starting', app: d.starting!, drawn: false, since: performance.now(), progress: null, problem: '' }))
     } else if (d.taken) deviceState.patch({ phase: 'taken', progress: null })
     else if (d.booted !== undefined) {
@@ -214,7 +217,13 @@ export class Device {
     else if (d.added) {
       log(`installing ${d.added}`)
       deviceState.set(s => ({ ...s, installed: s.installed.includes(d.added!) ? s.installed : [...s.installed, d.added!] }))
-    } else if (d.wiped) location.reload()
+    } else if (d.installed) deviceState.patch({ installed: d.installed })
+    else if (d.clip !== undefined) this.copied(d.clip)
+    else if (d.note) this.notify(d.note)
+    else if (d.unnote !== undefined) this.notes.get(d.unnote)?.close()
+    else if (d.file !== undefined && d.blob) download(d.blob, d.file)
+    else if (d.unkept !== undefined) toast.error('The file could not be put into the device', { description: d.unkept })
+    else if (d.wiped) location.reload()
     else if (d.event) this.event(d.event)
   }
 
@@ -239,6 +248,7 @@ export class Device {
       else if (!this.writing && document.activeElement === field) canvas.focus({ preventScroll: true })
     } else if (kind === 'pick') document.dispatchEvent(new Event('phonetab:pick'))
     else if (kind === 'removed') deviceState.set(s => ({ ...s, installed: s.installed.filter(p => p !== value) }))
+    else if (kind === 'kept') toast.success('The file is in the downloads of the device', { description: value })
     else if (kind === 'mic') void this.listenFor(value === '1')
     else if (kind === 'place') {
       settings.patch({ panel: 'settings' })
@@ -251,6 +261,29 @@ export class Device {
       deviceState.patch({ phase: 'stopped', problem: value.slice(0, 200) })
       setTimeout(() => this.ready && !this.ending.signal.aborted && this.send({ t: 'open', what: '' }), 3500)
     }
+  }
+
+  /** An app has copied a text. Some browsers let a page do the same only right after a click. */
+  private copied(text: string) {
+    const write = () => navigator.clipboard.writeText(text)
+    Promise.resolve().then(write).catch(() => toast('An app has copied a text', { action: { label: 'Copy here too', onClick: () => void write().catch(() => toast.error('The browser does not let this page copy')) } }))
+  }
+
+  /** Shown outside of the page while nobody looks at it. In the page there is the status bar of the device. */
+  private notify([key, title, body]: [string, string, string]) {
+    if (!settings.get().notify || document.hasFocus() || !('Notification' in window) || Notification.permission !== 'granted') return
+    // (browsers on phones have no such constructor)
+    try {
+      const note = new Notification(title || 'PhoneTab', { body, tag: key, icon: new URL('brand/icon-192.png', document.baseURI).href })
+      note.onclick = () => { window.focus(); this.send({ t: 'note', key }); note.close() }
+      note.onclose = () => { if (this.notes.get(key) === note) this.notes.delete(key) }
+      this.notes.set(key, note)
+    } catch { /* there are none here */ }
+  }
+
+  private forgetNotes() {
+    for (const note of this.notes.values()) note.close()
+    this.notes.clear()
   }
 
   private count(stats: Stats) {
@@ -273,17 +306,13 @@ export class Device {
     this.send({ t: 'open', what: path })
   }
 
-  /** Installs a single APK. Says why if the file is of another kind. */
-  install(file: File | undefined): boolean {
-    if (!file) return false
-    if (!/\.apk$/i.test(file.name)) {
-      toast.error('Choose a single .apk file', { description: 'Packages such as .xapk, .apks and .apkm cannot be opened here.' })
-      return false
-    }
-    deviceState.patch({ phase: 'starting', app: '', drawn: false, since: performance.now() })
-    log(`reading ${file.name}`)
-    this.send({ t: 'add', file })
-    return true
+  /** Installs apps, and puts all other files into the downloads of the device. */
+  take(files: Iterable<File> | null | undefined) {
+    const list = [...(files ?? [])]
+    if (!list.length) return
+    if (list.some(f => isApp(f.name))) deviceState.patch({ phase: 'starting', app: '', drawn: false, since: performance.now() })
+    for (const f of list) log(`reading ${f.name}`)
+    this.send({ t: 'add', files: list })
   }
 
   /** Install microG, which stands in for Google's services, or remove it. Apps find it from their next start on. */
@@ -414,7 +443,11 @@ export class Device {
     const held = new Map<string, number>()
     const which = (e: KeyboardEvent) => e.code || e.key
     const rest = () => { for (const code of held.values()) this.send({ t: 'key', a: 1, code, meta: 0 }); held.clear() }
+    // copy, cut, select all and undo, as Android knows them
+    const EDIT: Record<string, number> = { a: 29, c: 31, x: 52, z: 54 }
     const keydown = (e: KeyboardEvent) => {
+      const edit = (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && EDIT[e.key.toLowerCase()]
+      if (edit) { e.preventDefault(); this.press(edit, 0x3000); return }
       if (e.key === 'F9' && e.ctrlKey && e.shiftKey) { e.preventDefault(); if (!e.repeat) this.gameKeys(); return }
       if (e.metaKey || e.altKey || e.isComposing || (e.ctrlKey && e.code !== 'ControlLeft')) return
       const code = held.get(which(e)) ?? keyCode(e, this.writing || e.target === field)
@@ -440,7 +473,10 @@ export class Device {
       el.addEventListener('keyup', keyup, on)
       el.addEventListener('blur', rest, on)
     }
-    canvas.addEventListener('paste', e => { e.preventDefault(); this.type(e.clipboardData?.getData('text') ?? '') }, on)
+    // An app can read what was copied outside of the device only once somebody has pasted it.
+    const pasted = (e: ClipboardEvent) => { const s = e.clipboardData?.getData('text') ?? ''; if (s) this.send({ t: 'clip', s }); return s }
+    canvas.addEventListener('paste', e => { e.preventDefault(); this.type(pasted(e)) }, on)
+    field.addEventListener('paste', pasted, on)
 
     field.addEventListener('compositionstart', () => { this.composing = true; this.send({ t: 'compose', s: '' }) }, on)
     field.addEventListener('compositionupdate', e => { if (this.composing) this.send({ t: 'compose', s: e.data }) }, on)

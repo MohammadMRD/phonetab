@@ -1,0 +1,97 @@
+diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
+index 5974dfb..d321217 100644
+--- a/java/tinydroid/Misc.java
++++ b/java/tinydroid/Misc.java
+@@ -155,7 +155,9 @@ public final class Misc {
+             try { c.writeToParcel(p, 0); p.setDataPosition(0); return ClipData.CREATOR.createFromParcel(p); } finally { p.recycle(); }
+         }
+         private void set(ClipData c) { ClipData n = copy(c); CharSequence t = text(n); byte[] b = t == null ? null : t.toString().getBytes(); synchronized (this) { d = n; known = true; if (b == null) F.delete(); else Apps.write(F, b); } for (IOnPrimaryClipChangedListener l : ears) try { l.dispatchPrimaryClipChanged(); } catch (RemoteException e) { } }
+-        public void setPrimaryClip(ClipData c, String p, int u) { set(c); }
++        public void setPrimaryClip(ClipData c, String p, int u) { set(c); CharSequence t = text(c); if (t != null && t.length() > 0 && t.length() <= 1 << 20) Sys.host("clip " + t); }
++        /** From the host: somebody pastes what he has copied outside of the device */
++        static void arrive(String s) { ((Clip) Services.get("clipboard")).set(ClipData.newPlainText("", s)); }
+         public void clearPrimaryClip(String p, int u) { set(null); }
+         public ClipData getPrimaryClip(String p, int u) { return copy(clip()); }
+         public ClipDescription getPrimaryClipDescription(String p, int u) { ClipData c = clip(); return c == null ? null : c.getDescription(); }
+diff --git a/java/tinydroid/Notes.java b/java/tinydroid/Notes.java
+index ecbd147..2d3b78f 100644
+--- a/java/tinydroid/Notes.java
++++ b/java/tinydroid/Notes.java
+@@ -83,7 +83,25 @@ public abstract class Notes extends INotificationManager.Stub {
+     static List<StatusBarNotification> shown() { synchronized (shown) { return new ArrayList<>(shown); } }
+     private static int find(int id, String tag) { for (int i = 0; i < shown.size(); i++) if (shown.get(i).getId() == id && Objects.equals(shown.get(i).getTag(), tag)) return i; return -1; }
+     private static void changed() { Sys.host("notes " + shown.size()); new Handler(Boot.looper).post(Shade::changed); }
+-    static void gone(StatusBarNotification s) { synchronized (shown) { if (!shown.remove(s)) return; } changed(); }
++    static void gone(StatusBarNotification s) { synchronized (shown) { if (!shown.remove(s)) return; } changed(); Sys.host("unnote " + key(s)); }
++    // ---- the host shows them as well, if it can: what a phone would make a sound for ----
++    private static String key(StatusBarNotification s) { return s.getKey().replace('\n', ' '); }
++    private static String line(CharSequence c) { return c == null ? "" : c.toString().replace('\n', ' '); }
++    private static void tell(StatusBarNotification s, NotificationChannel c, boolean again) {
++        Notification n = s.getNotification();
++        if ((n.flags & (Notification.FLAG_ONGOING_EVENT | Notification.FLAG_FOREGROUND_SERVICE | Notification.FLAG_GROUP_SUMMARY)) != 0 || again && (n.flags & Notification.FLAG_ONLY_ALERT_ONCE) != 0) return;
++        if (c != null ? c.getImportance() < NotificationManager.IMPORTANCE_DEFAULT : n.priority < Notification.PRIORITY_DEFAULT) return;
++        Sys.host("note " + key(s) + "\n" + line(n.extras.getCharSequence(Notification.EXTRA_TITLE)) + "\n" + line(n.extras.getCharSequence(Notification.EXTRA_TEXT)));
++    }
++    /** From the host: somebody has clicked on this one */
++    static void picked(String key) {
++        for (StatusBarNotification s : shown()) if (key(s).equals(key)) {
++            Notification n = s.getNotification();
++            if (n.contentIntent != null) try { n.contentIntent.send(); } catch (PendingIntent.CanceledException e) { android.util.Log.w("tinydroid", "notification: " + e); }
++            if ((n.flags & Notification.FLAG_AUTO_CANCEL) != 0) gone(s);
++            return;
++        }
++    }
+     /** From the runtime: somebody has pulled at the status bar */
+     static void open(String s) { Shade.open(); }
+     /** `flags`: what the notification is besides, one of a service in the foreground */
+@@ -94,24 +112,27 @@ public abstract class Notes extends INotificationManager.Stub {
+         if (c != null && c.getImportance() == NotificationManager.IMPORTANCE_NONE) return;
+         n.flags = n.flags & ~Notification.FLAG_FOREGROUND_SERVICE | flags;
+         StatusBarNotification s = new StatusBarNotification(pkg, op, id, tag, Pm.UID, android.os.Process.myPid(), n.clone(), new UserHandle(0), null, System.currentTimeMillis());
++        boolean again;
+         synchronized (shown) {
+             int i = find(id, tag);
++            again = i >= 0;
+             // an update of the one for a service still belongs to it
+             if (i >= 0) { n = s.getNotification(); n.flags |= shown.get(i).getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE; shown.set(i, s); }
+             else if (shown.size() >= MOST) { android.util.Log.e("NotificationService", "Package has already posted " + MOST + " notifications.  Not showing more.  package=" + pkg); return; }
+             else shown.add(s);
+         }
+         changed();
++        tell(s, c, again);
+         if (n.getTimeoutAfter() > 0) new Handler(Boot.looper).postDelayed(() -> gone(s), n.getTimeoutAfter());
+     }
+     /** `all`: also one that belongs to a service in the foreground, which the app itself cannot take away */
+-    static void remove(String tag, int id, boolean all) { synchronized (shown) { int i = find(id, tag); if (i < 0 || !all && (shown.get(i).getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) return; shown.remove(i); } changed(); }
++    static void remove(String tag, int id, boolean all) { StatusBarNotification s; synchronized (shown) { int i = find(id, tag); if (i < 0 || !all && (shown.get(i).getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) != 0) return; s = shown.remove(i); } changed(); Sys.host("unnote " + key(s)); }
+     /** The service is no longer in the foreground, and its notification stays */
+     static void release(int id) { synchronized (shown) { int i = find(id, null); if (i >= 0) shown.get(i).getNotification().flags &= ~Notification.FLAG_FOREGROUND_SERVICE; } }
+     private synchronized NotificationChannel channel(String id) { return id == null ? null : find(id); }
+     public void enqueueNotificationWithTag(String pkg, String op, String tag, int id, Notification n, int user) { put(pkg, op, tag, id, n, 0); }
+     public void cancelNotificationWithTag(String pkg, String op, String tag, int id, int user) { remove(tag, id, false); }
+-    public void cancelAllNotifications(String pkg, int user) { synchronized (shown) { if (!shown.removeIf(s -> (s.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0)) return; } changed(); }
++    public void cancelAllNotifications(String pkg, int user) { for (StatusBarNotification s : shown()) if ((s.getNotification().flags & Notification.FLAG_FOREGROUND_SERVICE) == 0) gone(s); }
+     public ParceledListSlice getAppActiveNotifications(String pkg, int user) { ArrayList<StatusBarNotification> l = new ArrayList<>(); for (StatusBarNotification s : shown()) l.add(s.clone()); return new ParceledListSlice<>(l); }
+ 
+     // ---- toasts: one after the other, as on a phone ----
+diff --git a/java/tinydroid/Share.java b/java/tinydroid/Share.java
+index e8d1ba7..ea9ec8e 100644
+--- a/java/tinydroid/Share.java
++++ b/java/tinydroid/Share.java
+@@ -98,6 +98,7 @@ public final class Share extends Activity {
+         else for (Apps.Door d : Apps.doors(what, type(), about)) row(d.label, d.label.equals(d.app.label) ? null : d.app.label, d.app.icon(), null, () -> hand(d));
+         if (l.size() == 1 && type().equals("application/vnd.android.package-archive")) row(tr("Install the app"), tr("It opens right after that"), null, "apk", this::install);
+         if (!l.isEmpty() || t != null) row(tr("Save to Files"), tr("In the Downloads folder"), null, null, this::keep);
++        if (!l.isEmpty() && SystemProperties.getBoolean("tinydroid.out", false)) row(tr("Save to this computer"), null, null, null, this::out);
+         if (t != null) row(tr("Copy text"), null, null, "txt", () -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", t)); Store.toast(tr("Text copied")); finish(); });
+         s.addView(sheet);
+         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
+@@ -152,6 +153,8 @@ public final class Share extends Activity {
+     }
+     interface Fin { void done(List<File> f); }
+     private void keep() { copy(Store.DOWN, r -> { Store.toast(r.size() == 1 ? tr("Saved to Downloads: {0}", r.get(0).getName()) : tr("{0} {0|file|files} saved to Downloads", r.size())); finish(); }); }
++    /** The host takes a copy, and keeps it where its user keeps such files. */
++    private void out() { Store.remove(Store.HAND); copy(new File(Store.HAND, String.valueOf(System.currentTimeMillis() / 1000)), r -> { for (File f : r) Sys.host("export " + f.getPath()); finish(); }); }
+     private void install() { copy(new File("/data/app"), r -> { finish(); Atm.get().leave("open " + r.get(0).getPath()); }); }
+     /** Another app gets a copy, because this one will not be there any more to be asked. */
+     private void hand(Apps.Door d) {

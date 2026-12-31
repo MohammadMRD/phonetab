@@ -49,6 +49,10 @@ export type ToDevice =
   | { t: 'add'; file: File }
   | { t: 'add'; files: File[] }
   | { t: 'remove'; paths: string[] }
+  /** what somebody pastes: apps have it in their clipboard from now on */
+  | { t: 'clip'; s: string }
+  /** a notification that the page shows was clicked */
+  | { t: 'note'; key: string }
   /** what the microphone hears, 48 kHz; without `pcm`: this page may not listen */
   | { t: 'heard'; pcm?: Int16Array }
   /** latitude, longitude, and how many metres that may be off */
@@ -80,9 +84,25 @@ export interface FromDevice {
   apks?: string[]
   turned?: [number, number]
   added?: string
+  /** all apps that somebody has installed, after a change */
+  installed?: string[]
+  /** text that an app has copied */
+  clip?: string
+  /** a notification: its key, title and text */
+  note?: [string, string, string]
+  /** the key of one that is gone */
+  unnote?: string
+  /** a file that an app hands out: its name; what is in it is `blob` */
+  file?: string
+  blob?: Blob
+  /** the name of a file that found no place in the device */
+  unkept?: string
   wiped?: 1
   event?: string
 }
+
+/** What the device can install: an app in one file, or a package with one in several parts */
+export const isApp = (name: string) => /\.(apk|xapk|apks|apkm)$/i.test(name)
 
 /** Android key codes that the workspace sends itself. */
 export const KEY = { home: 3, back: 4, recents: 187, del: 67, gameKeys: 139 } as const

@@ -9,7 +9,7 @@
 
 **[Open it](https://mohammadmrd.github.io/phonetab/)** · about 46 MB on the first visit. Apps are offline there; [run it yourself](#quick-start) for the network.
 
-Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop an `.apk` on it. The device runs on your own computer as WebAssembly: nothing is installed and no file is uploaded.
+Android apps in a browser tab. Open the page, wait for the home screen, and open an app or drop one on it. The device runs on your own computer as WebAssembly: nothing is installed and no file is uploaded.
 
 PhoneTab is a workspace around [Tinydroid](https://github.com/zhinea/tinydroid), a compatibility layer for Android 11. Tinydroid does the hard part. PhoneTab gives it a page to live in, and adds to its browser version:
 
@@ -26,7 +26,10 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 
 | | |
 |---|---|
-| **Open apps** | Five open-source apps are included. Any single `.apk` can be opened from a file or dropped on the page. It is read on your computer and is not sent anywhere. |
+| **Open apps** | Five open-source apps are included. Any `.apk` can be opened from a file or dropped on the page, and so can apps in several parts: `.xapk`, `.apks` and `.apkm`. Nothing is sent anywhere. |
+| **Exchange files** | Drop any other file on the page and it is in the downloads of the device. To get one out, share it in an app and choose "Save to this computer". |
+| **Copy and paste** | What you copy in an app is in the clipboard of your computer. Apps see what you copied elsewhere only once you paste it. |
+| **Be notified** | Your browser can show what the app in front notifies about, while you look at something else. Off until you turn it on. |
 | **Use them** | Click and drag as a finger would, scroll with the wheel, zoom with two fingers or with Ctrl or Cmd and the wheel, type on your keyboard, with input methods. Back, Home and Recent apps are under the screen. |
 | **Keep them** | Installed apps and their data stay in the storage of the browser and are there again after a reload. |
 | **Take pictures** | Save the screen as a PNG, copy it to the clipboard, or record it as a video. |
@@ -46,7 +49,6 @@ Read this before you expect a phone.
 - **Web pages inside of apps need Chrome.** `make run` and `make dev` start the Chrome of your computer without a window for them. Elsewhere they stay empty.
 - No camera. The microphone works for apps that record with `AudioRecord`; `MediaRecorder` and recording in native code do not.
 - **No Play Store, and Google's services only through microG.** A switch in the settings installs [microG](https://microg.org), free software that stands in for Google Play Services. Apps then find it, and can register for push messages. Signing in with Google and receiving such messages is untried. Purchases, licence checks and Play Integrity do not work.
-- Only single `.apk` files, not `.xapk`, `.apks` or `.apkm`.
 - One device at a time. A second tab waits until the first is closed.
 - The clock of the device shows UTC, whatever the time zone of the computer is.
 - The screen of the device is a picture that the runtime draws, so screen readers cannot read what is on it.

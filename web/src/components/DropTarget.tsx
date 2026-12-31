@@ -2,7 +2,7 @@ import { FileDown } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { current } from '@/device/session'
 
-/** An APK can be dropped anywhere on the page. While one is held over it, the page says what will happen. */
+/** Apps and other files can be dropped anywhere on the page. While one is held over it, the page says what will happen. */
 export function DropTarget() {
   const [over, setOver] = useState(false)
   useEffect(() => {
@@ -15,7 +15,7 @@ export function DropTarget() {
       e.preventDefault()
       depth = 0
       setOver(false)
-      current.get()?.install(e.dataTransfer?.files[0])
+      current.get()?.take(e.dataTransfer?.files)
     }
     addEventListener('dragenter', enter)
     addEventListener('dragleave', leave)
@@ -33,8 +33,8 @@ export function DropTarget() {
     <div className="pointer-events-none fixed inset-0 z-50 grid place-items-center bg-background/85 p-6">
       <div className="flex max-w-sm flex-col items-center gap-3 rounded-xl border-2 border-dashed border-primary px-10 py-12 text-center">
         <FileDown className="size-7 text-primary" aria-hidden />
-        <p className="text-base font-semibold">Drop the APK to install it</p>
-        <p className="text-muted-foreground">The file is read on this computer and is not sent anywhere.</p>
+        <p className="text-base font-semibold">Drop it into the device</p>
+        <p className="text-muted-foreground">Apps are installed. Other files go to its downloads. Nothing is sent anywhere.</p>
       </div>
     </div>
   )

@@ -37,6 +37,13 @@ export function SettingsPanel() {
       .catch(() => toast.error('microG could not be loaded', { description: 'This copy of PhoneTab may not include it.' }))
       .finally(() => setFetching(false))
   }
+  const notify = async (on: boolean) => {
+    if (on && (!('Notification' in window) || await Notification.requestPermission() !== 'granted')) {
+      toast.error('The browser does not let this page notify you', { description: 'Allow notifications for this site, then switch this on again.' })
+      on = false
+    }
+    settings.patch({ notify: on })
+  }
   /** these are read when the device starts, so it starts again */
   const andRestart = (part: Partial<Settings>) => { settings.patch(part); restart() }
 
@@ -109,6 +116,12 @@ export function SettingsPanel() {
             <Input id="spot" value={s.spot} onChange={e => settings.patch({ spot: e.target.value })} aria-invalid={!!s.spot && !parseSpot(s.spot)} placeholder="48.8584, 2.2945" className="h-7 w-[168px]" />
           </Row>
         )}
+      </Section>
+
+      <Section title="Notifications">
+        <Row label="Show them on this computer" hint="While you look at something else. Only the app in front can notify you." htmlFor="notify">
+          <Switch id="notify" checked={s.notify} onCheckedChange={on => void notify(on)} />
+        </Row>
       </Section>
 
       <Section title="Google services">

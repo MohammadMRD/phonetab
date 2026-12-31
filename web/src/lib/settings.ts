@@ -33,6 +33,8 @@ export interface Settings {
   place: 'off' | 'here' | 'spot'
   /** latitude and longitude, as somebody has typed them */
   spot: string
+  /** the browser shows what apps notify about */
+  notify: boolean
   panel: PanelId | null
 }
 export type PanelId = 'apps' | 'logs' | 'performance' | 'settings' | 'about'
@@ -49,5 +51,6 @@ export const settings = createSavedStore<Settings>('phonetab.settings', {
   relay: '',
   place: 'off',
   spot: '',
+  notify: false,
   panel: 'apps',
 })

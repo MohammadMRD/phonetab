@@ -637,7 +637,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..6782a15 100644
+index a48d0f5..6396d6e 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -724,7 +724,7 @@ index a48d0f5..6782a15 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +118,20 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +118,22 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -740,6 +740,8 @@ index a48d0f5..6782a15 100644
          c.here(tinydroid_core::machine::languages(&shown.split(',').map(|s| s.to_string()).collect::<Vec<_>>(), counts), zone.into(), match hours { "24" => Some(true), "12" => Some(false), _ => None }, &set);
      }
 +    web::home("", c.locale.split(',').next().unwrap_or(""), None);
++    // the page takes files that apps hand out
++    c.props.push(("tinydroid.out".into(), "true".into()));
 +    if js_mic() != 0 { c.props.push(("tinydroid.mic".into(), "true".into())); }
      for l in apps { if let Some((p, i)) = l.rsplit_once(' ') { f.bind(p, i.parse().unwrap_or(0)); } }
 -    let mut x = match Machine::new(Box::new(H), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
@@ -747,7 +749,7 @@ index a48d0f5..6782a15 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +146,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +148,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -757,7 +759,7 @@ index a48d0f5..6782a15 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +158,12 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +160,57 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -767,10 +769,55 @@ index a48d0f5..6782a15 100644
 +/// Where the device is, for apps that may know it (tinydroid.Places): latitude, longitude and metres that it may be off; nothing: nobody knows
 +#[no_mangle]
 +pub unsafe extern "C" fn place(p: *mut u8, n: usize) { let s = text_arg(p, n); let l = &mut m().vm.props; l.retain(|x| x.0 != "tinydroid.place"); if !s.is_empty() { l.push(("tinydroid.place".into(), s)); } }
++/// What somebody has copied outside of the device and pastes now
++#[no_mangle]
++pub unsafe extern "C" fn clip(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Misc$Clip;", "arrive(Ljava/lang/String;)V", &s) }
++/// Somebody has clicked on a notification that the page shows.
++#[no_mangle]
++pub unsafe extern "C" fn note(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Notes;", "picked(Ljava/lang/String;)V", &s) }
++/// A file of the computer goes into Download: its name, and the source that has it. The event `kept` says what it is called there. 0: that worked
++#[no_mangle]
++pub unsafe extern "C" fn bring(p: *mut u8, n: usize, src: u32) -> i32 {
++    use tinydroid_core::vfs::*;
++    let (name, size) = (text_arg(p, n).replace(['/', '\0', '\n'], "_"), js_size(src) as u64);
++    let fs = &mut m().vm.ext.files.fs;
++    let (a, z) = match name.rfind('.') { Some(i) if i > 0 => name.split_at(i), _ => (name.as_str(), "") };
++    let (dir, mut to, mut k) = ("/storage/emulated/0/Download", name.clone(), 1);
++    if fs.stat(dir, true).is_err() { let _ = fs.mkdir(dir); }
++    while fs.stat(&format!("{dir}/{to}"), true).is_ok() { to = format!("{a} ({k}){z}"); k += 1; }
++    let path = format!("{dir}/{to}");
++    let Ok(h) = fs.open(&path, 0o1 | O_CREAT | O_EXCL, 0o644) else { return 1 };
++    let (mut b, mut at) = (vec![0u8; (size as usize).min(1 << 20)], 0);
++    while at < size {
++        let k = js_read(src, at as f64, b.as_mut_ptr(), b.len());
++        if k <= 0 || fs.write(h, at, &b[..k as usize]) != Ok(k as usize) { break; }
++        at += k as u64;
++    }
++    fs.close(h);
++    if at < size { let _ = fs.remove(&path, None); return 2; }
++    event(&format!("kept {to}"));
++    m().tell("Ltinydroid/Media;", "stirred(Ljava/lang/String;)V", "");
++    0
++}
++/// How long a file is that an app hands out, -1 if there is none, and what is in it from `off` on
++#[no_mangle]
++pub unsafe extern "C" fn out_size(p: *mut u8, n: usize) -> f64 { let s = text_arg(p, n); m().vm.ext.files.fs.stat(&s, true).map_or(-1., |s| s.size as f64) }
++#[no_mangle]
++pub unsafe extern "C" fn out_read(p: *mut u8, n: usize, off: f64, to: *mut u8, len: usize) -> i32 {
++    let s = text_arg(p, n);
++    let fs = &mut m().vm.ext.files.fs;
++    let Ok(h) = fs.open(&s, 0, 0) else { return -1 };
++    let r = fs.read(h, off as u64, std::slice::from_raw_parts_mut(to, len));
++    fs.close(h);
++    r.map_or(-1, |k| k as i32)
++}
++/// What lies among the installed apps, as the event `apps`: APKs, folders of apps in several parts, and packages that wait to be unpacked
++#[no_mangle]
++pub extern "C" fn apps() { let l = m().vm.ext.files.fs.list("/data/app").unwrap_or_default(); event(&format!("apps {}", l.join("\n"))); }
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +178,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +225,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -790,7 +837,7 @@ index a48d0f5..6782a15 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..c4b57ac 100644
+index 3c12084..937820f 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -815,15 +862,43 @@ index 3c12084..c4b57ac 100644
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -99,6 +107,7 @@ const env = {
+@@ -59,7 +67,20 @@ function commit(b) {
+ // ---- the user's APKs ----
+ const apks = new Map();         // guest path -> source
+ let napk = APK;
+-const guest = n => '/data/app/' + (n.replace(/\.apk$/i, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'app') + '.apk';
++const guest = n => '/data/app/' + (n.replace(/\.\w+$/, '').replace(/[^\w.-]+/g, '_').slice(0, 60) || 'app') + n.slice(n.lastIndexOf('.')).toLowerCase();
++// Packages with an app in several parts: the device unpacks them when the home screen starts, and then they are gone (tinydroid.Bundles).
++const BUNDLE = /\.(xapk|apks|apkm)$/i;
++let known = '', out = [];          // what is installed, as the page knows it; files that the page is to get
++function sight(l) {
++  for (const p of [...apks.keys()]) if (BUNDLE.test(p) && !l.includes(p.slice(10))) { delete src[apks.get(p)]; apks.delete(p); }
++  const now = l.filter(n => n && !n.startsWith('.') && !BUNDLE.test(n)).map(n => '/data/app/' + n);
++  if (known !== (known = now.join('\n'))) post({ installed: now });
++}
++function handOut(path) {
++  const size = ex.out_size(...put(path)), parts = []; if (size < 0) return;
++  for (let o = 0; o < size;) { const n = Math.min(1 << 20, size - o), p = ex.alloc(n), k = ex.out_read(...put(path), o, p, n); if (k > 0) parts.push(bytes(p, k).slice()); ex.dealloc(p, n); if (k <= 0) { post({ log: 'cannot read ' + path, prio: 6 }); return; } o += k; }
++  post({ file: path.slice(path.lastIndexOf('/') + 1), blob: new Blob(parts) });
++}
+ async function loadApks() {
+   if (!root) return;
+   try { const d = await root.getDirectoryHandle('apk', { create: true }); for await (const [n, h] of d.entries()) { if (!n.endsWith('.apk')) continue; const f = await h.getFile(); apks.set('/data/app/' + n, napk); src[napk++] = { size: f.size, blob: f }; } } catch { }
+@@ -99,6 +120,13 @@ const env = {
      const e = str(p, n);
      if (e === 'home') next = ''; else if (e.startsWith('open ')) next = e.slice(5);
      else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
 +    if (e.startsWith('mic ')) hears = e === 'mic 1';
++    // what apps copy and notify about is nobody's business but the user's: it does not go into the log
++    if (e.startsWith('clip ')) { post({ clip: e.slice(5) }); return; }
++    if (e.startsWith('note ')) { post({ note: e.slice(5).split('\n') }); return; }
++    if (e.startsWith('unnote ')) { post({ unnote: e.slice(7) }); return; }
++    if (e.startsWith('export ')) { out.push(e.slice(7)); return; }
++    if (e.startsWith('apps ')) { sight(e.slice(5).split('\n')); return; }
      // the device was turned: the canvas follows with the next picture
      if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
      post({ event: e, at: performance.now() });
-@@ -117,6 +126,24 @@ const env = {
+@@ -117,6 +145,24 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -848,7 +923,11 @@ index 3c12084..c4b57ac 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -133,9 +160,9 @@ function loop() {
+@@ -130,17 +176,19 @@ function loop() {
+   let d;
+   try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
+   busy += performance.now() - t;
++  for (const p of out.splice(0)) handOut(p);
    if (next !== null) { const n = next; next = null; save(); start(n); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
@@ -860,7 +939,13 @@ index 3c12084..c4b57ac 100644
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +191,9 @@ async function start(what) {
+   post({ stats: { used: s[0], linear: s[1], mapped: s[2], read: s[3], heap: s[4], classes: s[5], insns: s[6], threads: s[7], fps: frames, busy, disk: !!disk, stored: (extents - free.length - limbo.length) * EXT } });
+   frames = 0; busy = 0;
++  ex.apps();
+ }, 1000);
+ async function fetchPack(i, tell) {
+   const s = src[i]; if (s) return s;
+@@ -164,6 +212,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -870,7 +955,7 @@ index 3c12084..c4b57ac 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +201,7 @@ async function start(what) {
+@@ -171,6 +222,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -878,7 +963,7 @@ index 3c12084..c4b57ac 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +221,29 @@ const on = {
+@@ -190,20 +242,35 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -888,10 +973,14 @@ index 3c12084..c4b57ac 100644
      if (running) save();
 -    post({ added: p });
 +    // several at once: the device starts anew only once
-+    const files = m.files ?? [m.file], paths = files.map(f => guest(f.name));
++    const all = m.files ?? [m.file], app = f => /\.apk$/i.test(f.name) || BUNDLE.test(f.name), files = all.filter(app), paths = files.map(f => guest(f.name));
++    // anything else goes to the downloads of the device, and the app in front stays there
++    for (const f of all.filter(f => !app(f))) { const id = napk++; src[id] = { size: f.size, blob: f }; if (!running || ex.bring(...put(f.name), id)) post({ unkept: f.name }); delete src[id]; }
++    if (!files.length) { if (running) soon(); return; }
 +    files.forEach((f, i) => { const old = apks.get(paths[i]); if (old) delete src[old]; apks.set(paths[i], napk); src[napk++] = { size: f.size, blob: f }; post({ added: paths[i] }); });
++    known = '';
 +    await start('');
-+    files.forEach((f, i) => keepApk(paths[i], f));
++    files.forEach((f, i) => { if (!BUNDLE.test(paths[i])) keepApk(paths[i], f); });
 +  },
 +  async remove(m) {
 +    if (running) save();
@@ -913,6 +1002,8 @@ index 3c12084..c4b57ac 100644
 +  compose(m) { if (running) { ex.compose(...put(m.s)); soon(); } },
 +  // where the device is: latitude, longitude, metres that it may be off; null: nobody knows
 +  place(m) { spot = m.at ? m.at.join(' ') : ''; if (running) ex.place(...put(spot)); },
++  clip(m) { if (running) { ex.clip(...put(m.s)); soon(); } },
++  note(m) { if (running) { ex.note(...put(m.key)); soon(); } },
 +  // what the microphone hears: 48 kHz, one number for each moment; without `pcm` the page may not listen
 +  heard(m) { if (!running) return; const n = m.pcm ? m.pcm.length : 0; let p = 0; if (n) { p = ex.alloc(n * 2); bytes(p, n * 2).set(new Uint8Array(m.pcm.buffer, m.pcm.byteOffset, n * 2)); } ex.heard(p, n); soon(); },
    save() { if (running) save(); },

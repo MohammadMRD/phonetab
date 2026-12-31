@@ -41,13 +41,33 @@ test('sends taps and typed text to the device', async ({ page }) => {
 })
 
 test('installs an APK that is chosen as a file', async ({ page }) => {
-  await page.getByLabel('APK file').setInputFiles({ name: 'my game.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('PK') })
+  await page.getByLabel('App or file').setInputFiles({ name: 'my game.apk', mimeType: 'application/vnd.android.package-archive', buffer: Buffer.from('PK') })
   await expect(page.getByRole('button', { name: /my game/ })).toBeVisible()
 })
 
-test('refuses a package that is not a single APK', async ({ page }) => {
-  await page.getByLabel('APK file').setInputFiles({ name: 'bundle.xapk', mimeType: 'application/octet-stream', buffer: Buffer.from('PK') })
-  await expect(page.getByText('Choose a single .apk file')).toBeVisible()
+test('takes a package with an app in several parts', async ({ page }) => {
+  await page.getByLabel('App or file').setInputFiles({ name: 'bundle.xapk', mimeType: 'application/octet-stream', buffer: Buffer.from('PK') })
+  await expect(page.getByRole('button', { name: /bundle/ })).toBeVisible()
+})
+
+test('puts other files into the downloads and leaves the app in front', async ({ page }) => {
+  await page.getByRole('button', { name: /Notally/ }).click()
+  await running(page)
+  await page.getByLabel('App or file').setInputFiles({ name: 'photo.png', mimeType: 'image/png', buffer: Buffer.from('x') })
+  await expect(page.getByText('The file is in the downloads of the device')).toBeVisible()
+  await expect(title(page)).toHaveText('Notally')
+})
+
+test('shows notifications only if the browser allows it', async ({ page }) => {
+  await page.evaluate(() => { window.Notification.requestPermission = async () => 'denied' })
+  await page.getByRole('button', { name: 'Settings', exact: true }).click()
+  const notify = page.getByRole('switch', { name: 'Show them on this computer' })
+  await notify.click()
+  await expect(page.getByText('The browser does not let this page notify you')).toBeVisible()
+  await expect(notify).not.toBeChecked()
+  await page.evaluate(() => { window.Notification.requestPermission = async () => 'granted' })
+  await notify.click()
+  await expect(notify).toBeChecked()
 })
 
 test('saves a picture of the screen', async ({ page }) => {

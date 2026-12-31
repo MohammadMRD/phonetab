@@ -64,25 +64,25 @@ export function Apps() {
       <div className="border-b px-4 py-4">
         <Button className="w-full" size="lg" onClick={() => picker.current?.click()}>
           <Upload data-icon="inline-start" />
-          Open an APK
+          Open an app or a file
         </Button>
         <input
           ref={picker}
           type="file"
-          accept=".apk,application/vnd.android.package-archive"
+          multiple
           className="sr-only"
           tabIndex={-1}
-          aria-label="APK file"
-          onChange={e => { current.get()?.install(e.target.files?.[0]); e.target.value = '' }}
+          aria-label="App or file"
+          onChange={e => { current.get()?.take(e.target.files); e.target.value = '' }}
         />
-        <p className="mt-2.5 text-muted-foreground">Or drop the file anywhere on this page. It is read on this computer and is not sent anywhere.</p>
+        <p className="mt-2.5 text-muted-foreground">Or drop it anywhere on this page. Apps (.apk, .xapk, .apks, .apkm) are installed, other files go to the downloads of the device. Nothing is sent anywhere.</p>
       </div>
 
       <Section title="Included">
         {bundled.length ? (
           <ul>{bundled.map(a => <AppRow key={a.path} path={a.path} detail={size(a.size)} />)}</ul>
         ) : (
-          <p className="text-muted-foreground">This build comes without apps. Open an APK of your own.</p>
+          <p className="text-muted-foreground">This build comes without apps. Open one of your own.</p>
         )}
       </Section>
 
