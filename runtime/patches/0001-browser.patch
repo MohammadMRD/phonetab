@@ -26,6 +26,20 @@ index 5afb40f..fedc116 100644
          if super::jit::on() { return super::jit::run(self, n); }
          self.interpret(n)
      }
+diff --git a/core/src/a64/hle.rs b/core/src/a64/hle.rs
+index 08d0481..269d4e7 100644
+--- a/core/src/a64/hle.rs
++++ b/core/src/a64/hle.rs
+@@ -316,7 +316,8 @@ pub fn g_alloc(n: u64, al: u64) -> u64 {
+ #[inline] fn clean(p: u64, n: u64) { if p != 0 { unsafe { std::ptr::write_bytes(p as usize as *mut u8, 0, if super::blocks::strict::on() { n } else { n.max(1) + 15 & !15 } as usize); } } }
+ /// Large zeroed blocks come straight from fresh pages, which stay untouched.
+ pub fn g_alloc_zeroed(n: u64) -> u64 {
+-    if n >= ghost::BIG as u64 { return g_alloc(n, 16); }
++    // (without the system's help, as in a browser, there are no such pages: what others have left behind has to go)
++    if n >= ghost::BIG as u64 && ghost::on() { return g_alloc(n, 16); }
+     if blocks::on() { let (a, k) = blocks::alloc(n as usize, 16, true); if a != 0 { count(k as i64); #[cfg(feature = "trace")] holders::add(a as u64, n); return a as u64; } }
+     unsafe {
+         let p = std::alloc::alloc_zeroed(std::alloc::Layout::from_size_align_unchecked((n + 32) as usize, 16)) as u64;
 diff --git a/core/src/a64/mod.rs b/core/src/a64/mod.rs
 index 0e27c22..f67322e 100644
 --- a/core/src/a64/mod.rs
@@ -623,7 +637,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..255142a 100644
+index a48d0f5..6782a15 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -639,7 +653,7 @@ index a48d0f5..255142a 100644
  use tinydroid_core::gfx::geom::IRect;
  use tinydroid_core::machine::*;
  use tinydroid_core::vm::*;
-@@ -11,6 +16,14 @@ use tinydroid_core::vm::*;
+@@ -11,6 +16,16 @@ use tinydroid_core::vm::*;
  extern "C" {
      fn js_now() -> f64;
      fn js_wall() -> f64;
@@ -649,12 +663,14 @@ index a48d0f5..255142a 100644
 +    fn js_make(p: *const u8, n: usize) -> u32;
 +    /// Has the page a microphone to offer?
 +    fn js_mic() -> i32;
++    /// Does the browser multiply and add with one rounding?
++    fn js_fused() -> i32;
 +    /// Is code to be translated?
 +    fn js_quick() -> i32;
      fn js_log(prio: i32, p: *const u8, n: usize);
      fn js_random(p: *mut u8, n: usize);
      fn js_event(p: *const u8, n: usize);
-@@ -31,7 +44,7 @@ extern "C" {
+@@ -31,7 +46,7 @@ extern "C" {
  }
  fn log(p: i32, s: &str) { unsafe { js_log(p, s.as_ptr(), s.len()) } }
  
@@ -663,7 +679,7 @@ index a48d0f5..255142a 100644
  /// Linear memory minus what was never touched: parts of mapped files that
  /// nobody has read, the card table of address space without a heap, and
  /// stacks and buffers as far as nobody has written to them.
-@@ -42,10 +55,35 @@ impl Host for H {
+@@ -42,10 +57,35 @@ impl Host for H {
      fn turned(&mut self, w: i32, h: i32) { event(&format!("turned {w} {h}")) }
      fn listening(&self) -> bool { unsafe { SOUND } }
      fn audio(&mut self, pcm: &[i16]) { unsafe { js_audio(pcm.as_ptr(), pcm.len()) } }
@@ -699,7 +715,7 @@ index a48d0f5..255142a 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -55,6 +93,8 @@ static mut SOUND: bool = false;
+@@ -55,6 +95,8 @@ static mut SOUND: bool = false;
  pub extern "C" fn sound() { unsafe { SOUND = true } }
  static mut M: Option<Machine> = None;
  fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
@@ -708,12 +724,12 @@ index a48d0f5..255142a 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +116,20 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +118,20 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
 -    let mut c = Config { w, h, dpi, cache: "/data/cache".into(), ..Default::default() };
-+    if js_quick() != 0 { tinydroid_core::wj::offer(|m| js_make(m.as_ptr(), m.len())); tinydroid_core::a64::jit::offer(|m| js_make(m.as_ptr(), m.len())); }
++    if js_quick() != 0 { tinydroid_core::wj::offer(|m| js_make(m.as_ptr(), m.len())); tinydroid_core::a64::jit::offer(|m| js_make(m.as_ptr(), m.len())); if js_fused() != 0 { tinydroid_core::a64::jit::fuse(); } }
 +    let online = js_net_on() != 0;
 +    // the graphics card draws wherever the browser has one to offer
 +    tinydroid_core::gl::host::way("gpu");
@@ -731,7 +747,7 @@ index a48d0f5..255142a 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +144,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +146,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -741,7 +757,7 @@ index a48d0f5..255142a 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +156,12 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +158,12 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -754,7 +770,7 @@ index a48d0f5..255142a 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +176,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +178,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -770,18 +786,20 @@ index a48d0f5..255142a 100644
 +
 +/// Translated ARM64 code against the interpreter: how many of `rounds` random programs come out differently (tools/armtest.mjs). `arm_said` tells more
 +#[no_mangle]
-+pub extern "C" fn arm_test(seed: u32, rounds: u32, only: u32) -> u32 { tinydroid_core::a64::jit::offer(|m| unsafe { js_make(m.as_ptr(), m.len()) }); tinydroid_core::a64::jit::wtest::run(seed, rounds, only) }
++pub extern "C" fn arm_test(seed: u32, rounds: u32, only: u32) -> u32 { tinydroid_core::a64::jit::offer(|m| unsafe { js_make(m.as_ptr(), m.len()) }); if unsafe { js_fused() } != 0 { tinydroid_core::a64::jit::fuse(); } tinydroid_core::a64::jit::wtest::run(seed, rounds, only) }
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..471be1a 100644
+index 3c12084..c4b57ac 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
-@@ -2,11 +2,17 @@
+@@ -2,11 +2,19 @@
  // WebAssembly module is one running app. Starting another app throws the
  // instance away, with all its memory, and starts from nothing.
  'use strict';
 +importScripts('gl.js', 'net.js', 'web.js');
++// Is `relaxed_madd` rounded once here, as ARM's own is? The standard leaves that to the processor. (1 + e)² - (1 + 2e) is e², or nothing if the product was rounded.
++const fused = () => { try { const e = 2 ** -12; return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array([0,97,115,109,1,0,0,0,1,8,1,96,3,125,125,125,1,125,3,2,1,0,7,5,1,1,102,0,0,10,22,1,20,0,32,0,253,19,32,1,253,19,32,2,253,19,253,133,2,253,31,0,11]))).exports.f(1 + e, 1 + e, -(1 + 2 * e)) === e * e ? 1 : 0; } catch { return 0; } };
  const APK = 100, STORE = 1000;   // sources below 100 are packs, then the user's APKs, then the store
  const src = {}, sync = new FileReaderSync(), dec = new TextDecoder(), enc = new TextEncoder();
 -let heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
@@ -797,7 +815,7 @@ index 3c12084..471be1a 100644
  const post = (m, t) => postMessage(m, t || []);
  const bytes = (p, n) => new Uint8Array(mem.buffer, p, n);
  const str = (p, n) => dec.decode(bytes(p, n).slice());
-@@ -99,6 +105,7 @@ const env = {
+@@ -99,6 +107,7 @@ const env = {
      const e = str(p, n);
      if (e === 'home') next = ''; else if (e.startsWith('open ')) next = e.slice(5);
      else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
@@ -805,7 +823,7 @@ index 3c12084..471be1a 100644
      // the device was turned: the canvas follows with the next picture
      if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
      post({ event: e, at: performance.now() });
-@@ -117,6 +124,23 @@ const env = {
+@@ -117,6 +126,24 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -816,6 +834,7 @@ index 3c12084..471be1a 100644
 +  js_gl_find: (p, n) => gpu.find(str(p, n)), js_gl_call: (k, i, f) => gpu.call(k, i, f),
 +  js_mic: () => cfg.mic ? 1 : 0,
 +  js_quick: () => cfg.quick === false ? 0 : 1,
++  js_fused: fused,
 +  js_make: (p, n) => {
 +    try {
 +      const e = { m: mem, t: ex.__indirect_function_table }; for (const k in ex) if (k.startsWith('wj_')) e[k.slice(3)] = ex[k];
@@ -829,7 +848,7 @@ index 3c12084..471be1a 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -133,9 +157,9 @@ function loop() {
+@@ -133,9 +160,9 @@ function loop() {
    if (next !== null) { const n = next; next = null; save(); start(n); return; }
    if (d < 0) { save(); start(''); return; }
    if (d > 400 && t - saved > 6000) save();
@@ -841,7 +860,7 @@ index 3c12084..471be1a 100644
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
-@@ -164,6 +188,9 @@ async function start(what) {
+@@ -164,6 +191,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -851,7 +870,7 @@ index 3c12084..471be1a 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +198,7 @@ async function start(what) {
+@@ -171,6 +201,7 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
@@ -859,7 +878,7 @@ index 3c12084..471be1a 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +218,29 @@ const on = {
+@@ -190,20 +221,29 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {

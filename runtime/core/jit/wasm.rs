@@ -43,6 +43,10 @@ const LOW: u64 = 0x1000;
 static mut MAKE: Option<Make> = None;
 /// Without this everything is interpreted
 pub fn offer(f: Make) { unsafe { MAKE = Some(f); } }
+static mut FUSED: bool = false;
+/// The browser multiplies and adds in one step, with one rounding (`relaxed_madd` leaves that open: the page has tried it)
+pub fn fuse() { unsafe { FUSED = true; } }
+pub(super) fn fused() -> bool { unsafe { FUSED } }
 struct Unit { lo: u64, hi: u64, at: u32, heads: Box<[u32]>, /* code elsewhere that it knows: functions of ours that it calls */ knows: Box<[u64]> }
 #[derive(Default)]
 pub struct Stats { pub units: u32, pub insns: usize, pub bytes: usize, pub gone: u32, pub ns: u64, pub failed: u32, /* instructions with code of their own, and those that the interpreter does */ pub native: u32, pub slow: u32 }
@@ -261,11 +265,11 @@ const _: () = assert!(offset_of!(Cpu, z) == offset_of!(Cpu, n) + 1 && offset_of!
 /// What is known about the flags where code is being made: nothing; they are in `Cpu`; they are those of this comparison
 #[derive(Clone, Copy, PartialEq)]
 enum Fl { Unknown, Mem, Lazy(u32) }
-pub(super) struct Gen { pub o: Vec<u8>, pub heads: Vec<u64>, pub seen: HashSet<u64>, at: usize, /* blocks and ifs that are open within the piece */ nest: u32, /* the piece is a loop of its own */ round: bool, fl: Fl, saved: Vec<Fl>, /* instructions with code of their own, and the others */ own: (u32, u32), /* instructions of the block before this one */ done: i32, pc: u64, /* registers that are read */ ux: u32, uv: u32, /* where the piece ends at the latest; instructions that were done together with the one before */ end: u64, extra: u32, /* where memory ends */ top: u64, knows: Vec<u64>, /* from where to where its instructions are */ lo: u64, hi: u64 }
+pub(super) struct Gen { pub o: Vec<u8>, pub heads: Vec<u64>, pub seen: HashSet<u64>, at: usize, /* blocks and ifs that are open within the piece */ nest: u32, /* vectors that `Cpu` does not have yet */ late: u32, /* the piece is a loop of its own */ round: bool, fl: Fl, saved: Vec<Fl>, /* instructions with code of their own, and the others */ own: (u32, u32), /* instructions of the block before this one */ done: i32, pc: u64, /* registers that are read */ ux: u32, uv: u32, /* where the piece ends at the latest; instructions that were done together with the one before */ end: u64, extra: u32, /* where memory ends */ top: u64, knows: Vec<u64>, /* from where to where its instructions are */ lo: u64, hi: u64 }
 
 impl Gen {
     fn unit(c: &Cpu, root: u64, there: &HashMap<u32, (u32, u32)>) -> Option<Gen> {
-        let mut g = Gen { o: vec![], heads: vec![], seen: HashSet::new(), at: 0, nest: 0, round: false, fl: Fl::Unknown, saved: vec![], own: (0, 0), done: 0, pc: 0, ux: 0, uv: 0, end: 0, extra: 0, top: (core::arch::wasm32::memory_size(0) as u64) << 16, knows: vec![], lo: 0, hi: 0 };
+        let mut g = Gen { o: vec![], heads: vec![], seen: HashSet::new(), at: 0, nest: 0, late: 0, round: false, fl: Fl::Unknown, saved: vec![], own: (0, 0), done: 0, pc: 0, ux: 0, uv: 0, end: 0, extra: 0, top: (core::arch::wasm32::memory_size(0) as u64) << 16, knows: vec![], lo: 0, hi: 0 };
         g.look(c, root, there);
         if g.heads.is_empty() { return None; }
         (g.lo, g.hi) = (*g.seen.iter().min().unwrap(), *g.seen.iter().max().unwrap() + 4);
@@ -325,7 +329,10 @@ impl Gen {
     /// The same, where 31 is nobody
     pub(super) fn wz(&mut self, r: usize) { if r == 31 { self.o.push(0x1a) } else { self.put(r) } }
     pub(super) fn v(&mut self, r: usize) { self.uv |= 1 << r; self.get(V + r as u32); }
-    pub(super) fn putv(&mut self, r: usize) { let l = V + r as u32; self.set(l); self.get(CPU); self.get(l); self.vmem(11, OV + 16 * r as u32); }
+    /// `Cpu` gets it later: at the end of the block, or where one leaves it
+    pub(super) fn putv(&mut self, r: usize) { self.set(V + r as u32); self.late |= 1 << r; }
+    fn spill(&mut self) { for r in 0..32 { if self.late >> r & 1 != 0 { self.get(CPU); self.get(V + r); self.vmem(11, OV + 16 * r); } } }
+    fn flush(&mut self) { self.spill(); self.late = 0; }
     fn load_x(&mut self, r: usize) { self.get(CPU); self.mem(0x29, if r == 31 { OSP } else { OX + 8 * r as u32 }); self.set(X + r as u32); }
     fn load_v(&mut self, r: usize) { self.get(CPU); self.vmem(0, OV + 16 * r as u32); self.set(V + r as u32); }
     /// The lower half of the number on the stack
@@ -335,7 +342,7 @@ impl Gen {
     // ---- ways out ----
     fn pc_is(&mut self, pc: u64) { self.get(CPU); self.long(pc as i64); self.mem(0x37, OPC); }
     /// The unit ends; `k` instructions of this block are done
-    fn leave(&mut self, why: i32, k: i32) { self.int(why | k << 2); self.set(R); let l = (self.heads.len() - self.at) as u32 + 1 + self.nest; self.br(l); }
+    fn leave(&mut self, why: i32, k: i32) { self.spill(); self.int(why | k << 2); self.set(R); let l = (self.heads.len() - self.at) as u32 + 1 + self.nest; self.br(l); }
     /// The interpreter shall do this instruction, and whatever comes of it
     pub(super) fn bail(&mut self) { let (pc, k) = (self.pc, self.done); self.pc_is(pc); self.leave(INTERP, k); }
     /// With a condition on the stack
@@ -438,7 +445,7 @@ impl Gen {
         let body = std::mem::take(&mut self.o);
         self.o.push(LOCALS.len() as u8);
         for (k, t) in LOCALS { self.b(&[k, t]); }
-        self.b(&[0x3f, 0, 0xad, 0x42, 16, 0x86]); self.long((LOW + 48) as i64); self.o.push(0x7d); self.set(LIM);
+        self.b(&[0x3f, 0, 0xad, 0x42, 16, 0x86]); self.long((LOW + 64) as i64); self.o.push(0x7d); self.set(LIM);
         self.b(&[0x02, 0x40, 0x03, 0x40]);
         for r in 0..32 { if self.ux >> r & 1 != 0 { self.load_x(r); } if self.uv >> r & 1 != 0 { self.load_v(r); } }
         self.get(CPU); self.mem(0x28, OLEFT); self.set(LEFT);
@@ -454,19 +461,22 @@ impl Gen {
     fn insn(&mut self, end: u64) -> bool {
         let (pc, k) = (self.pc, self.done);
         // on into the next piece, or out of the unit
-        if pc >= end { self.charge(k); return false; }
-        if !self.seen.contains(&pc) { self.charge(k); self.pc_is(pc); self.leave(NEXT, 0); return false; }
+        if pc >= end { self.flush(); self.charge(k); return false; }
+        if !self.seen.contains(&pc) { self.flush(); self.charge(k); self.pc_is(pc); self.leave(NEXT, 0); return false; }
         let i = unsafe { *(pc as usize as *const u32) };
         let f = info(i, pc);
         let (n, next) = (rn(i), pc + 4);
+        if !matches!(f.k, K::Op) { self.flush(); }
         match f.k {
             K::Op => {
-                let was = (self.o.len(), self.nest, self.fl, self.saved.len());
+                let was = (self.o.len(), self.nest, self.fl, self.saved.len(), self.late);
                 if !f.slow && self.native(i) { self.own.0 += 1; return true; }
                 self.own.1 += 1;
                 self.o.truncate(was.0);
                 (self.nest, self.fl) = (was.1, was.2);
                 self.saved.truncate(was.3);
+                self.late = was.4;
+                self.flush();
                 // the interpreter does it, and the registers that it writes are read again
                 if f.fr | f.fw != 0 { self.settle(); }
                 self.get(CPU); self.int(i as i32); self.int(next as i32); self.call(ONE);
@@ -788,7 +798,7 @@ impl Gen {
         let (t, n, m, v) = (rd(i), rn(i), rm(i), i >> 26 & 1 != 0);
         let scale = if v && i >> 23 & 1 != 0 { 4 } else { i >> 30 };
         match i >> 28 & 3 {
-            0 if v => self.ld1(i),
+            0 if v => self.structs(i),
             // LDAR and STLR: nobody else runs meanwhile
             0 if !v && i >> 23 & 1 != 0 && i >> 21 & 1 == 0 => { self.sp(n); self.addr(); self.access(i & !(3 << 22) | (i >> 22 & 1) << 22, t, 0) }
             1 if i >> 24 & 1 == 0 => {
@@ -852,6 +862,12 @@ impl Gen {
         let (d, n, m, a, ty) = (rd(i), rn(i), rm(i), (i >> 10 & 31) as usize, i >> 22 & 3);
         if ty > 1 { return false; }
         let (dbl, o1, o0) = (ty == 1, i >> 21 & 1 != 0, i >> 15 & 1 != 0);
+        if fused() {
+            let neg = |g: &mut Gen, b: bool| if b { g.simd(if dbl { 237 } else { 225 }); };
+            self.v(n); neg(self, o0 != o1); self.v(m); self.v(a); neg(self, o1);
+            self.simd(if dbl { 0x107 } else { 0x105 }); self.simd(if dbl { 33 } else { 31 }); self.o.push(0); self.fput(d, dbl, true);
+            return true;
+        }
         self.f(n, dbl); if !dbl { self.o.push(0xbb); } if o0 != o1 { self.o.push(0x9a); }
         self.f(m, dbl); if !dbl { self.o.push(0xbb); }
         if dbl { self.f(a, true); if o1 { self.o.push(0x9a); } self.call(FMA); self.fput(d, true, true); return true; }
@@ -893,6 +909,13 @@ impl Gen {
                     if !sf { self.o.push(0xad); }
                     self.wz(d);
                 }
+                (0, 4 | 5) => {
+                    self.v(n); self.set(VT); self.away(dbl); self.get(VT); self.simd(if dbl { 33 } else { 31 }); self.o.push(0);
+                    let t = if dbl { D0 } else { S0 }; self.tee(t); self.get(t); self.o.push(if dbl { 0x62 } else { 0x5c }); self.bail_if();
+                    self.get(t); self.b(&[0xfc, (sf as u8) << 2 | (dbl as u8) << 1 | o as u8 & 1]);
+                    if !sf { self.o.push(0xad); }
+                    self.wz(d);
+                }
                 (0, 2 | 3) => { self.x(n); if !sf { self.o.push(0xa7); } self.o.push((match (dbl, sf) { (false, false) => 0xb2, (false, true) => 0xb4, (true, false) => 0xb7, _ => 0xb9 }) + (o & 1) as u8); self.fput(d, dbl, false); }
                 (0, 6) if sf == dbl => { self.v(n); if dbl { self.simd(29); self.o.push(0); } else { self.simd(27); self.b(&[0, 0xad]); } self.wz(d); }
                 (0, 7) if sf == dbl => { self.zero(); self.x(n); if !sf { self.low(); } self.simd(30); self.o.push(0); self.putv(d); }
@@ -907,6 +930,7 @@ impl Gen {
                 k @ 1..=3 => { self.f(n, dbl); self.o.push(op([0, 0, 1, 6][k as usize])); self.fput(d, dbl, k == 3); }
                 4 if dbl => { self.f(n, true); self.o.push(0xb6); self.fput(d, false, true); }
                 5 if !dbl => { self.f(n, false); self.o.push(0xbb); self.fput(d, true, true); }
+                12 => { self.v(n); self.set(VT); self.away(dbl); self.get(VT); self.simd(if dbl { 33 } else { 31 }); self.o.push(0); self.fput(d, dbl, true); }
                 // to a whole number: to the nearest, up, down, towards zero; or as the mode says, which is to the nearest here
                 k @ (8..=11 | 14 | 15) => { self.f(n, dbl); self.o.push(op([5, 2, 3, 4, 0, 0, 5, 5][k as usize - 8])); self.fput(d, dbl, true); }
                 _ => return false,

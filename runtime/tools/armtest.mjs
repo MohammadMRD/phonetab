@@ -4,6 +4,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 const [file, rounds = '20000', seed = '1', kind = '0'] = process.argv.slice(2)
 let ex, bad = 0
+// (without FUSED=1 as in a browser that cannot multiply and add in one step)
 const slots = [], env = new Proxy({
   // units go where older ones were: only the last few are in use
   js_make: (p, n) => {
@@ -14,6 +15,7 @@ const slots = [], env = new Proxy({
       if (slots.length < 64) slots.push(e.t.grow(1)); const at = slots[js++ % 64]; e.t.set(at, f[0]); return at
     } catch (x) { if (bad++ < 5) console.log('translation: ' + x); return 0 }
   },
+  js_fused: () => +(process.env.FUSED ?? 0),
 }, { get: (t, k) => t[k] ?? (() => 0) })
 let js = 0
 ex = (await WebAssembly.instantiate(readFileSync(file), { env })).instance.exports
