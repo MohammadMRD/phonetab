@@ -1,0 +1,68 @@
+diff --git a/apps/home/src/id/tinydroid/home/Files.java b/apps/home/src/id/tinydroid/home/Files.java
+index c6ea4ab..0b0bc36 100644
+--- a/apps/home/src/id/tinydroid/home/Files.java
++++ b/apps/home/src/id/tinydroid/home/Files.java
+@@ -118,6 +118,8 @@ public class Files extends Browse {
+             new AlertDialog.Builder(this).setTitle(tr("Install {0}?", i.name)).setMessage(tr("The app is copied to Tinydroid and appears on the home screen.")).setNegativeButton(tr("Cancel"), null)
+                 .setPositiveButton(tr("Install"), (d, w) -> work(tr("Installed, see the home screen"), () -> { if (many) Bundles.unpack(i.file); else Store.copy(i.file, Store.fresh(new File("/data/app"), i.mime, i.name)); })).show();
+         } else if (i.mime.startsWith("image/") && !i.mime.contains("svg") || i.mime.startsWith("text/") || i.mime.equals("application/json") || i.mime.equals("application/javascript")) startActivity(new Intent(this, Viewer.class).putExtra("file", i.file.getPath()).setType(i.mime));
++        // films and sounds: the device plays them itself
++        else if (i.mime.startsWith("video/") || i.mime.startsWith("audio/")) startActivity(view(i));
+         else with(i);
+     }
+     private void share(List<File> l) {
+diff --git a/java/tinydroid/Atm.java b/java/tinydroid/Atm.java
+index 6a83b28..11bb81e 100644
+--- a/java/tinydroid/Atm.java
++++ b/java/tinydroid/Atm.java
+@@ -434,6 +434,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
+             Apps.App a = r != null ? Apps.find(r.activityInfo.packageName) : n == null || n.equals(Pm.get().app.packageName) ? null : Apps.find(n);
+             if (a != null && !(r != null && Store.ours(r.activityInfo.name))) { i = new Intent(i); if (r != null) i.setComponent(new ComponentName(a.pkg, r.activityInfo.name)); leave("open " + a.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
+         }
++        // a picture, a film or a sound, and no app that is there for such
++        if (r == null && i.getComponent() == null && i.getPackage() == null && Show.takes(i, type) && Apps.doors(i, type, "").isEmpty()) return start(Show.of(i, type), null, to, req, who, wish);
+         if (r == null && i.getComponent() == null && i.getPackage() == null && Share.takes(i)) return start(Share.sheet(i), null, to, req, who, wish);
+         android.net.Uri g = r == null || r.activityInfo.name.equals("tinydroid.Install") ? Install.play(i) : null;
+         if (g != null) return start(new Intent(i).setComponent(new ComponentName("android", "tinydroid.Install")).putExtra(Install.PAGE, g), null, to, req, who, wish);
+diff --git a/java/tinydroid/Share.java b/java/tinydroid/Share.java
+index ea9ec8e..a2c5690 100644
+--- a/java/tinydroid/Share.java
++++ b/java/tinydroid/Share.java
+@@ -31,6 +31,8 @@ public final class Share extends Activity {
+ 
+     /** Several activities take this: somebody has to say which. */
+     static Intent which(Intent i, String type) { return sheet(i).putExtra(WHICH, true).putExtra("type", type); }
++    /** It comes from the screen that shows it already. */
++    static final String SHOWN = "tinydroid.shown";
+     private static final String WHICH = "tinydroid.which";
+     private void those(String type) {
+         PackageManager pm = getPackageManager();
+@@ -96,6 +98,7 @@ public final class Share extends Activity {
+         sheet.addView(a);
+         if (which) those(getIntent().getStringExtra("type"));
+         else for (Apps.Door d : Apps.doors(what, type(), about)) row(d.label, d.label.equals(d.app.label) ? null : d.app.label, d.app.icon(), null, () -> hand(d));
++        if (view && !which && !getIntent().getBooleanExtra(SHOWN, false) && Show.takes(what, null)) row(tr("Open"), null, null, null, () -> { startActivity(Show.of(what, null)); finish(); });
+         if (l.size() == 1 && type().equals("application/vnd.android.package-archive")) row(tr("Install the app"), tr("It opens right after that"), null, "apk", this::install);
+         if (!l.isEmpty() || t != null) row(tr("Save to Files"), tr("In the Downloads folder"), null, null, this::keep);
+         if (!l.isEmpty() && SystemProperties.getBoolean("tinydroid.out", false)) row(tr("Save to this computer"), null, null, null, this::out);
+diff --git a/java/tinydroid/Store.java b/java/tinydroid/Store.java
+index 81def37..3e4f68d 100644
+--- a/java/tinydroid/Store.java
++++ b/java/tinydroid/Store.java
+@@ -178,14 +178,14 @@ public final class Store {
+     // ---- screens of the system, which run in the process of the app ----
+     static boolean ours(String cls) { return cls.startsWith("tinydroid."); }
+     /** Those that can be asked for by name */
+-    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Snap", "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
++    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Snap", "tinydroid.Show", "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
+     static ActivityInfo screen(String cls) {
+         ActivityInfo a = new ActivityInfo();
+         ApplicationInfo p = a.applicationInfo = new ApplicationInfo();
+         // without a source of its own it gets the resources of the framework and nothing else
+         p.packageName = a.packageName = "android"; p.processName = a.processName = Pm.get().app.applicationInfo.processName; p.uid = Pm.UID; p.targetSdkVersion = 30; p.minSdkVersion = 30; p.dataDir = p.credentialProtectedDataDir = p.deviceProtectedDataDir = "/data/system"; p.enabled = true; p.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE | ApplicationInfo.FLAG_SUPPORTS_RTL;
+         a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = tr("Files");
+-        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals("tinydroid.Snap") && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
++        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals("tinydroid.Snap") && !cls.equals("tinydroid.Show") && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
+         a.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN;
+         // where the language is chosen everything is written anew in it
+         a.configChanges = cls.equals(Place.PAGE) ? ~(ActivityInfo.CONFIG_LOCALE | ActivityInfo.CONFIG_LAYOUT_DIRECTION) : -1;
