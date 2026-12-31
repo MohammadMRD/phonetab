@@ -1,4 +1,4 @@
-import { Camera, Circle, Gamepad2, Keyboard, Maximize, Minimize, Square, Triangle, Video, Volume2, VolumeX } from 'lucide-react'
+import { Mic, Camera, Circle, Gamepad2, Keyboard, Maximize, Minimize, Square, Triangle, Video, Volume2, VolumeX } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -52,6 +52,7 @@ function Toolbar({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
   const phase = useStore(deviceState, s => s.phase)
   const drawn = useStore(deviceState, s => s.drawn)
   const demo = useStore(deviceState, s => s.demo)
+  const listening = useStore(deviceState, s => s.listening)
   const recording = useStore(deviceState, s => s.recording)
   const muted = useStore(settings, s => s.muted)
   const [full, setFull] = useState(false)
@@ -92,6 +93,7 @@ function Toolbar({ stage }: { stage: RefObject<HTMLDivElement | null> }) {
         <span className={cn('size-2 rounded-full', mood === 'running' && 'bg-running', mood === 'waiting' && 'animate-pulse bg-waiting', mood === 'stopped' && 'bg-destructive')} />
         <span className="max-[420px]:sr-only">{label}</span>
       </p>
+      {listening && <p role="status" className="flex shrink-0 items-center gap-1 rounded-sm bg-destructive/10 px-1.5 py-0.5 text-[11px] font-semibold text-destructive"><Mic className="size-3" aria-hidden />Microphone on</p>}
       {demo && <p className="shrink-0 rounded-sm bg-waiting/15 px-1.5 py-0.5 text-[11px] font-semibold text-waiting-foreground">Stand-in<span className="max-sm:hidden">, no Android</span></p>}
 
       <div className="ml-auto flex items-center gap-0.5">

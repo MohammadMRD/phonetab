@@ -12,6 +12,8 @@ Where the page has a relay, apps can use the internet through it, and can send w
 
 The location is off until you choose one in the settings, and an app hears it only after you have allowed that in the device. "Where you are" comes from your browser, which asks you as well. An app with a network can send it on.
 
+An app hears the microphone only while it records, after you have allowed it both in the device and in the browser. "Microphone on" beside its name says when.
+
 For web pages inside of apps the local server starts Chrome without a window ([web/browser.ts](web/browser.ts)). Only a page opened on the same computer can ask for that, Chrome gets a folder of its own for each app instead of your profile, and only the commands that the device needs are let through. What remains: an app can visit any public page from your address and run scripts in it, and an app made for that could read what the web pages of another app have stored. Open only apps that you trust.
 
 ## Reporting a problem

@@ -28,6 +28,8 @@ export interface DeviceState {
   bootMs: number | null
   problem: string
   recording: boolean
+  /** an app hears what the microphone hears */
+  listening: boolean
   /** crashes and stops in the log that nobody has looked at yet */
   unseen: number
 }
@@ -58,7 +60,7 @@ const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
   phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
-  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, unseen: 0,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, unseen: 0,
 })
 
 export const deviceState = createStore<DeviceState>(blank())
@@ -106,6 +108,10 @@ export class Device {
   private ready = false
   private writing = false
   private composing = false
+  /** ends listening to the microphone */
+  private deafen: (() => void) | null = null
+  private wants = false
+  private asking: Promise<MediaStream> | null = null
   private pinching: { x: number; y: number; apart: number } | null = null
   private lifting = 0
   private typed = ''
@@ -160,7 +166,7 @@ export class Device {
       {
         t: 'init', canvas: screen, dpi: options.dpi, wasm: RUNTIME + 'tinydroid.wasm',
         packs: list.packs.map(p => ({ url: RUNTIME + p.file, size: p.size })),
-        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, ...(open ? { open } : {}),
+        apps: list.apps, forget: !!options.forget, level: options.level, trace: 0, gl: options.graphics, quick: !new URLSearchParams(location.search).has('interpret'), relay, mic: !!navigator.mediaDevices?.getUserMedia, ...(open ? { open } : {}),
       },
       [screen],
     )
@@ -168,6 +174,7 @@ export class Device {
 
   dispose() {
     this.stopRecording()
+    void this.listenFor(false)
     this.ending.abort()
     this.worker.terminate()
     void this.audio?.close()
@@ -232,6 +239,7 @@ export class Device {
       else if (!this.writing && document.activeElement === field) canvas.focus({ preventScroll: true })
     } else if (kind === 'pick') document.dispatchEvent(new Event('phonetab:pick'))
     else if (kind === 'removed') deviceState.set(s => ({ ...s, installed: s.installed.filter(p => p !== value) }))
+    else if (kind === 'mic') void this.listenFor(value === '1')
     else if (kind === 'place') {
       settings.patch({ panel: 'settings' })
       toast('The app wants to know where the device is', { description: settings.get().place === 'off' ? 'Choose what apps are told under Location, then go back to the app.' : 'A location is set. Allow the app to know it, if it asks.' })
@@ -471,6 +479,40 @@ export class Device {
       this.send({ t: 'sound' })
     }
     if (this.audio.state === 'suspended') void this.audio.resume()
+  }
+
+  /** An app records, or none does any more. The browser asks before it lets this page hear anything. */
+  private async listenFor(on: boolean) {
+    this.wants = on
+    if (!on) { this.deafen?.(); this.deafen = null; deviceState.patch({ listening: false }); return }
+    if (this.deafen) return
+    const ends: (() => void)[] = []
+    const end = () => { for (const f of ends.splice(0)) f() }
+    this.deafen = end
+    try {
+      // an app that has given up meanwhile and tries again waits for the same answer: nobody is asked twice
+      this.asking ??= navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).finally(() => { this.asking = null })
+      const heard = await this.asking
+      if (this.wants && this.deafen !== end) return
+      ends.push(() => { for (const track of heard.getTracks()) track.stop() })
+      const audio = new AudioContext({ sampleRate: 48000 })
+      ends.push(() => void audio.close())
+      await audio.audioWorklet.addModule(new URL('microphone.js', document.baseURI).href)
+      // the app may have ended meanwhile
+      if (!this.wants || this.deafen !== end) return end()
+      const node = new AudioWorkletNode(audio, 'microphone', { numberOfOutputs: 0, channelCount: 1, channelCountMode: 'explicit' })
+      node.port.onmessage = (e: MessageEvent<Int16Array>) => this.send({ t: 'heard', pcm: e.data }, [e.data.buffer])
+      audio.createMediaStreamSource(heard).connect(node)
+      if (audio.state === 'suspended') await audio.resume()
+      deviceState.patch({ listening: true })
+    } catch (e) {
+      end()
+      if (this.deafen === end) this.deafen = null
+      if (!this.wants) return
+      this.send({ t: 'heard' })
+      const refused = e instanceof DOMException && e.name === 'NotAllowedError'
+      toast.error(refused ? 'The browser does not let this page hear the microphone' : 'There is no microphone to listen to', { description: refused ? 'The app hears silence. Allow the microphone for this site, then start again in the app.' : undefined })
+    }
   }
 
   setVolume(volume: number) {

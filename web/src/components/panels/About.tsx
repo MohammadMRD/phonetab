@@ -22,7 +22,7 @@ export function About() {
         <ul className="list-disc space-y-1.5 pl-4 marker:text-muted-foreground">
           <li>Apps reach the network only through a relay, because a web page cannot open connections itself. Settings shows if there is one.</li>
           <li>Web pages inside of apps need the local server of PhoneTab, and Chrome on that computer.</li>
-          <li>No camera and no microphone.</li>
+          <li>No camera. The microphone works in most apps that record, but not in all.</li>
           <li>All of an app shares one processor, where a phone has eight, so heavy ones are slower. The first start of a large app can take half a minute.</li>
           <li>Only single .apk files can be opened, not .xapk, .apks or .apkm.</li>
           <li>No services of Google, and no Play Store.</li>

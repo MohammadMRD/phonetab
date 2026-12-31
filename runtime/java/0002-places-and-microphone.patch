@@ -1,13 +1,13 @@
 diff --git a/java/tinydroid/Ask.java b/java/tinydroid/Ask.java
-index a823560..400e07c 100644
+index a823560..8fba1e2 100644
 --- a/java/tinydroid/Ask.java
 +++ b/java/tinydroid/Ask.java
-@@ -12,20 +12,21 @@ import static tinydroid.Sys.tr;
+@@ -12,20 +12,22 @@ import static tinydroid.Sys.tr;
  
  /**
   * Asks whether an app may see the contacts, the calendar, the messages or the calls of this device, whether it is to be the one for messages, and which account it means. Camera,
 - * microphone, place and phone are refused without a question, because there are none here.
-+ * microphone and phone are refused without a question, because there are none here, and so is the place as long as nobody says where the device is.
++ * and phone are refused without a question, because there are none here, and so are the microphone, if the host has none to offer, and the place as long as nobody says where the device is.
   */
  public final class Ask extends Activity {
      static final class Group {
@@ -15,31 +15,33 @@ index a823560..400e07c 100644
          Group(String name, String... perms) { this.name = name; this.perms = perms; for (int i = 0; i < perms.length; i++) perms[i] = "android.permission." + perms[i]; }
          boolean of(String p) { return Arrays.asList(perms).contains(p); }
 -        String label() { switch (name) { case "CONTACTS": return tr("Contacts"); case "CALENDAR": return tr("Calendar"); case "SMS": return tr("SMS"); default: return tr("Call logs"); } }
-+        String label() { switch (name) { case "CONTACTS": return tr("Contacts"); case "CALENDAR": return tr("Calendar"); case "SMS": return tr("SMS"); case "LOCATION": return tr("Location"); default: return tr("Call logs"); } }
++        String label() { switch (name) { case "CONTACTS": return tr("Contacts"); case "CALENDAR": return tr("Calendar"); case "SMS": return tr("SMS"); case "LOCATION": return tr("Location"); case "MICROPHONE": return tr("Microphone"); default: return tr("Call logs"); } }
          /** What a phone asks, word for word */
          String asks(String app) {
              switch (name) {
                  case "CONTACTS": return tr("Allow {0} to access your contacts?", app);
                  case "CALENDAR": return tr("Allow {0} to access your calendar?", app);
                  case "SMS": return tr("Allow {0} to send and view SMS messages?", app);
++                case "MICROPHONE": return tr("Allow {0} to record audio?", app);
 +                case "LOCATION": return tr("Allow {0} to access this device\u2019s location?", app);
                  default: return tr("Allow {0} to access your phone call logs?", app);
              }
          }
-@@ -45,6 +46,7 @@ public final class Ask extends Activity {
+@@ -45,6 +47,8 @@ public final class Ask extends Activity {
          new Group("CALENDAR", "READ_CALENDAR", "WRITE_CALENDAR"),
          new Group("SMS", "READ_SMS", "SEND_SMS", "RECEIVE_SMS", "RECEIVE_MMS", "RECEIVE_WAP_PUSH"),
          new Group("CALL_LOG", "READ_CALL_LOG", "WRITE_CALL_LOG", "PROCESS_OUTGOING_CALLS"),
 +        new Group("LOCATION", "ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION"),
++        new Group("MICROPHONE", "RECORD_AUDIO"),
      };
      /** Comes with a role only */
      static final Group PHONE = new Group("PHONE", "READ_PHONE_STATE", "READ_PHONE_NUMBERS", "CALL_PHONE", "ANSWER_PHONE_CALLS");
-@@ -70,7 +72,7 @@ public final class Ask extends Activity {
+@@ -70,7 +74,7 @@ public final class Ask extends Activity {
      /** What somebody has to be asked about; a group that the app has already grows without a question. */
      static ArrayList<Group> open(String[] names) {
          ArrayList<Group> l = new ArrayList<>();
 -        if (names != null) for (Group g : GROUPS) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
-+        if (names != null) for (Group g : GROUPS) if (!g.name.equals("LOCATION") || Places.known()) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
++        if (names != null) for (Group g : GROUPS) if ((!g.name.equals("LOCATION") || Places.known()) && (!g.name.equals("MICROPHONE") || Sys.hears())) for (String n : names) if (g.of(n) && Pm.get().app.requestedPermissions.contains(n) && !Pm.granted.contains(n)) { if (g.allowed()) g.allow(); else if (g.refused() < 2) l.add(g); break; }
          return l;
      }
      static boolean explain(String perm) { for (Group g : GROUPS) if (g.of(perm)) return !Pm.granted.contains(perm) && g.refused() == 1; return false; }
@@ -56,8 +58,29 @@ index 6bca34a..b2c5ce1 100644
          String t = null;
          if (a.startsWith("android.settings.") || Pm.settings(a) || a.equals("android.app.role.action.REQUEST_ROLE") || a.startsWith("android.app.action.")) t = tr("Tinydroid has no settings page for this");
          else if (Intent.ACTION_CHOOSER.equals(a)) { t = tr("No apps can perform this action."); }
+diff --git a/java/tinydroid/Loud.java b/java/tinydroid/Loud.java
+index b22cf69..f19fd68 100644
+--- a/java/tinydroid/Loud.java
++++ b/java/tinydroid/Loud.java
+@@ -86,6 +86,16 @@ public abstract class Loud extends IAudioService.Stub {
+     public void setMode(int m, IBinder b, String pkg) { mode = m; }
+     public boolean isSpeakerphoneOn() { return speaker; }
+     public void setSpeakerphoneOn(IBinder b, boolean on) { speaker = on; }
++    /** Who records: apps ask whether they are heard at all */
++    public java.util.List<AudioRecordingConfiguration> getActiveRecordingConfigurations() {
++        ArrayList<AudioRecordingConfiguration> l = new ArrayList<>();
++        int[] r = Sys.recorders();
++        for (int i = 0; i + 5 < r.length; i += 6) {
++            AudioFormat f = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(r[i + 3]).setChannelMask(r[i + 4] == 1 ? AudioFormat.CHANNEL_IN_MONO : AudioFormat.CHANNEL_IN_STEREO).build();
++            l.add(new AudioRecordingConfiguration(android.os.Process.myUid(), r[i + 1], r[i + 2], f, f, 0, Pm.get().app.packageName, r[i], r[i + 5] != 0, r[i + 2], new android.media.audiofx.AudioEffect.Descriptor[0], new android.media.audiofx.AudioEffect.Descriptor[0]));
++        }
++        return l;
++    }
+     public boolean isMicrophoneMuted() { return deaf; }
+     public void setMicrophoneMute(boolean on, String pkg, int user) { deaf = on; }
+     public int trackPlayer(PlayerBase.PlayerIdCard c) { return player++; }
 diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
-index 176037a..d24cd6e 100644
+index 176037a..4dbbeaf 100644
 --- a/java/tinydroid/Pm.java
 +++ b/java/tinydroid/Pm.java
 @@ -181,6 +181,7 @@ public abstract class Pm extends IPackageManager.Stub {
@@ -68,16 +91,17 @@ index 176037a..d24cd6e 100644
          // the shared storage is open to every app that asks for it
          if (dangerous(name) && !name.endsWith("_EXTERNAL_STORAGE") && !name.endsWith("MEDIA_LOCATION")) return granted.contains(name) ? 0 : -1;
          return p.requestedPermissions.contains(name) ? 0 : -1;
-@@ -250,11 +251,12 @@ public abstract class Pm extends IPackageManager.Stub {
+@@ -250,11 +251,13 @@ public abstract class Pm extends IPackageManager.Stub {
      /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
      private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
      private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
 -    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
-+    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
++    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
      public ParceledListSlice getSystemAvailableFeatures() {
          ArrayList<FeatureInfo> l = new ArrayList<>();
          ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
          if (phone()) Collections.addAll(n, PHONE);
++        if (Sys.hears()) n.add(PackageManager.FEATURE_MICROPHONE);
 +        if (Places.known()) Collections.addAll(n, Places.FEATURES);
          if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
          for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
@@ -111,3 +135,18 @@ index 0c438bb..915b945 100644
      void put(String table, String k, String x) {
          String at = table + "/" + k;
          synchronized (this) {
+diff --git a/java/tinydroid/Sys.java b/java/tinydroid/Sys.java
+index 75c3a39..f9b9600 100644
+--- a/java/tinydroid/Sys.java
++++ b/java/tinydroid/Sys.java
+@@ -10,6 +10,10 @@ public final class Sys {
+     /** {rss KiB, pss KiB, java heap KiB, loaded classes} */
+     public static native long[] memory();
+     public static native void trim();
++    /** Has the host a microphone for us? */
++    static boolean hears() { return android.os.SystemProperties.getBoolean("tinydroid.mic", false); }
++    /** Who records right now: number, session, source, speed, channels, and 1 if he hears nothing, for each */
++    static native int[] recorders();
+     /** Deliver an event to the window behind a channel, in this process, on this thread. */
+     public static native boolean send(InputChannel c, InputEvent e);
+     /** Tell that window that a finger has moved: it asks for the moves when it wants them (Wm.moves). False: there is nobody. */

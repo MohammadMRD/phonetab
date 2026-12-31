@@ -39,6 +39,8 @@ export type ToDevice =
       gl: boolean
       /** translate the code of apps into WebAssembly while they run */
       quick: boolean
+      /** whether there could be a microphone for apps */
+      mic: boolean
       /** address of the relay that connections go through; null: there is no network */
       relay: string | null
       open?: string
@@ -47,6 +49,8 @@ export type ToDevice =
   | { t: 'add'; file: File }
   | { t: 'add'; files: File[] }
   | { t: 'remove'; paths: string[] }
+  /** what the microphone hears, 48 kHz; without `pcm`: this page may not listen */
+  | { t: 'heard'; pcm?: Int16Array }
   /** latitude, longitude, and how many metres that may be off */
   | { t: 'place'; at: [number, number, number] | null }
   | { t: 'wipe' }
