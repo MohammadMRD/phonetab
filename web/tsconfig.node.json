@@ -19,5 +19,5 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["vite.config.ts", "playwright.config.ts", "e2e", "src/**/*.test.ts", "src/device/protocol.ts", "src/lib/format.ts"]
+  "include": ["vite.config.ts", "relay.ts", "relay.test.ts", "browser.ts", "browser.test.ts", "playwright.config.ts", "e2e", "src/**/*.test.ts", "src/device/protocol.ts", "src/lib/format.ts"]
 }

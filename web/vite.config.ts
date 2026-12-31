@@ -1,10 +1,12 @@
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { cpSync, createReadStream, existsSync, statSync } from 'node:fs'
-import type { IncomingMessage, ServerResponse } from 'node:http'
+import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import { extname, join, normalize } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { defineConfig, type Plugin } from 'vite'
+import { browser } from './browser.ts'
+import { relay } from './relay.ts'
 
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url))
 
@@ -35,8 +37,20 @@ function runtime(): Plugin {
   }
 }
 
+/** The way out for the apps, at relay beside the page (see relay.ts), and the engine for their web pages, at browser (see browser.ts) */
+function network(): Plugin {
+  const add = (server: { httpServer: unknown; middlewares: { use(path: string, fn: (req: IncomingMessage, res: ServerResponse) => void): void } }) => {
+    server.middlewares.use('/relay', (_, res) => void res.writeHead(204).end())
+    if (!server.httpServer) return
+    relay(server.httpServer as Server)
+    const able = browser(server.httpServer as Server)
+    server.middlewares.use('/browser', (_, res) => void res.writeHead(able() ? 204 : 404).end())
+  }
+  return { name: 'phonetab-relay', configureServer: add, configurePreviewServer: add }
+}
+
 export default defineConfig({
   base: './',
-  plugins: [react(), tailwindcss(), runtime()],
+  plugins: [react(), tailwindcss(), runtime(), network()],
   resolve: { alias: { '@': here('./src') } },
 })
