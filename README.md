@@ -1,4 +1,4 @@
-![PhoneTab: Android apps in a browser tab](assets/brand/banner.png)
+![PhoneTab: Android apps in a browser tab](web/public/brand/social-card.png)
 
 # PhoneTab
 
