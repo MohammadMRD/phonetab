@@ -57,6 +57,10 @@ export type ToDevice =
   | { t: 'heard'; pcm?: Int16Array }
   /** latitude, longitude, and how many metres that may be off */
   | { t: 'place'; at: [number, number, number] | null }
+  /** acceleration, turning, and how it is held: x y z, x y z, x y z w */
+  | { t: 'sense'; d: number[] }
+  /** a controller: `on` with its name, `off`, `k` with a key, `m` with its sticks */
+  | { t: 'pad'; s: string }
   | { t: 'wipe' }
   | { t: 'save' }
   | { t: 'sound' }

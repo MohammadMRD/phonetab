@@ -36,6 +36,8 @@ The last three have conditions: see [what does not work](#what-does-not-work).
 | **See inside** | A log with a filter and levels. Memory, frames and load of the device, one point a second. |
 | **Be somewhere** | Tell apps where you are, or a place that you type. They ask first, as on a phone, and hear nothing unless you turn it on. |
 | **Speak** | Apps can hear the microphone. The app asks first, then the browser does, and the page shows when it is on. |
+| **Tilt and shake it** | Apps feel how the device is held: a phone's browser says how the phone moves, and on a computer a small pad tilts it as long as an app wants to know. When an app vibrates, the phone does, or your controller, or the picture shakes. |
+| **Play with a controller** | A controller that your browser knows, of an Xbox or a PlayStation for example, is one for apps. |
 | **Make it yours** | Light and dark, three sizes of screen, sound, and a link that starts with an app: `?app=calculator`. |
 
 ![The same workspace in the dark, with an app in front and the figures of the device](docs/workspace-dark.png)

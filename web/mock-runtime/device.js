@@ -81,6 +81,8 @@ const on = {
   text(m) { typed += m.s; draw(); },
   compose() { },
   clip() { },
+  sense() { },
+  pad() { },
   note() { },
   place() { },
   heard() { },

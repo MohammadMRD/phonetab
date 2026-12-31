@@ -1,0 +1,110 @@
+diff --git a/java/tinydroid/Misc.java b/java/tinydroid/Misc.java
+index d321217..67f1e2c 100644
+--- a/java/tinydroid/Misc.java
++++ b/java/tinydroid/Misc.java
+@@ -60,11 +60,16 @@ public final class Misc {
+         public void releaseVirtualDisplay(IVirtualDisplayCallback cb) { Boards.release(cb); }
+     }
+     public abstract static class Input extends IInputManager.Stub {
+-        public int[] getInputDeviceIds() { return new int[] { -1, 1 }; }
++        public int[] getInputDeviceIds() { return Pad.ids(); }
++        public void registerInputDevicesChangedListener(android.hardware.input.IInputDevicesChangedListener l) { Pad.hear(l); }
++        public boolean hasKeys(int id, int source, int[] keys, boolean[] there) { boolean pad = Pad.name != null && (id == Pad.ID || id == -1); for (int i = 0; i < keys.length; i++) there[i] = pad && Pad.has(keys[i]); return true; }
++        public boolean isInputDeviceEnabled(int id) { return true; }
+         public void requestPointerCapture(IBinder window, boolean on) { Wm.get().capture(window, on); }
+         /** An app may send something to its own windows. Tests that run in it are not the app. */
+         public boolean injectInputEvent(InputEvent e, int mode) { if (Probe.now != null) Probe.robot(); return Wm.get().inject(e, mode); }
+         public InputDevice getInputDevice(int id) {
++            boolean pad = id == Pad.ID;
++            if (pad ? Pad.name == null : id != -1 && id != 1) return null;
+             try {
+                 java.lang.reflect.Constructor<?> c = null;
+                 for (java.lang.reflect.Constructor<?> k : InputDevice.class.getDeclaredConstructors()) if (k.getParameterCount() > 5) c = k;
+@@ -72,9 +77,10 @@ public final class Misc {
+                 java.lang.reflect.Constructor<KeyCharacterMap> kc = null;
+                 for (java.lang.reflect.Constructor<?> k : KeyCharacterMap.class.getDeclaredConstructors()) if (k.getParameterCount() == 2 || k.getParameterCount() == 1) { @SuppressWarnings("unchecked") java.lang.reflect.Constructor<KeyCharacterMap> q = (java.lang.reflect.Constructor<KeyCharacterMap>) k; if (q.getParameterTypes()[0] == long.class || q.getParameterTypes()[0] == int.class) kc = q; }
+                 kc.setAccessible(true);
+-                KeyCharacterMap m = kc.newInstance((long) (id + 2));
++                KeyCharacterMap m = kc.newInstance((long) (pad ? 1 : id + 2));
+                 boolean kb = id == -1;
+-                InputDevice d = (InputDevice) c.newInstance(id, 1, 0, kb ? "Virtual" : "Touch", 0, 0, kb ? "kbd" : "touch", false, kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : 0, m, false, false, false);
++                InputDevice d = (InputDevice) c.newInstance(id, pad ? Pad.generation() : 1, pad ? 1 : 0, pad ? Pad.name : kb ? "Virtual" : "Touch", 0, 0, pad ? "pad" : kb ? "kbd" : "touch", pad, pad ? Pad.sources() : kb ? InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_TOUCHSCREEN, kb ? 2 : pad ? 1 : 0, m, false, false, false);
++                if (pad) Pad.ranges(d);
+                 return d;
+             } catch (Exception e) { android.util.Log.w("tinydroid", "input device", e); return null; }
+         }
+diff --git a/java/tinydroid/Pm.java b/java/tinydroid/Pm.java
+index ce7c9ef..a569310 100644
+--- a/java/tinydroid/Pm.java
++++ b/java/tinydroid/Pm.java
+@@ -252,14 +252,17 @@ public abstract class Pm extends IPackageManager.Stub {
+     public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
++    private static final String[] MOTION = { "android.hardware.sensor.accelerometer", "android.hardware.sensor.gyroscope", "android.hardware.sensor.compass", "android.hardware.gamepad" };
++    private static boolean moves() { return android.os.SystemProperties.getBoolean("tinydroid.moves", false); }
+     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
+     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
+-    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
++    public boolean hasSystemFeature(String f, int v) { for (String s : FEATURES) if (s.equals(f)) return true; return (PHONE[0].equals(f) || PHONE[1].equals(f)) && phone() || Arrays.asList(MOTION).contains(f) && moves() || Arrays.asList(Places.FEATURES).contains(f) && Places.known() || f.equals(PackageManager.FEATURE_MICROPHONE) && Sys.hears() || f.equals(PackageManager.FEATURE_WEBVIEW) && WebEngine.able(); }
+     public ParceledListSlice getSystemAvailableFeatures() {
+         ArrayList<FeatureInfo> l = new ArrayList<>();
+         ArrayList<String> n = new ArrayList<>(Arrays.asList(FEATURES));
+         if (phone()) Collections.addAll(n, PHONE);
+         if (Sys.hears()) n.add(PackageManager.FEATURE_MICROPHONE);
++        if (moves()) Collections.addAll(n, MOTION);
+         if (Places.known()) Collections.addAll(n, Places.FEATURES);
+         if (WebEngine.able()) n.add(PackageManager.FEATURE_WEBVIEW);
+         for (String s : n) { FeatureInfo f = new FeatureInfo(); f.name = s; l.add(f); }
+diff --git a/java/tinydroid/Small.java b/java/tinydroid/Small.java
+index 0d4ecd3..57226fb 100644
+--- a/java/tinydroid/Small.java
++++ b/java/tinydroid/Small.java
+@@ -47,9 +47,32 @@ final class Small {
+         public android.net.Uri[] getPinnedSlices(String pkg) { return new android.net.Uri[0]; }
+         public int checkSlicePermission(android.net.Uri u, String pkg, String auth, int pid, int uid, String[] auto) { return uid == Pm.UID ? 0 : -1; }
+     }
+-    /** Nothing here can shake: whoever asks about effects gets an answer for each */
++    /** It shakes if the host can do that, or show it: for how long, and how long not, in turn (ms) */
+     public abstract static class Shake extends IVibratorService.Stub {
+-        public boolean hasVibrator() { return false; }
++        private static boolean can() { return android.os.SystemProperties.getBoolean("tinydroid.moves", false); }
++        public boolean hasVibrator() { return can(); }
++        public void vibrate(int uid, String pkg, VibrationEffect e, VibrationAttributes a, String why, IBinder t) {
++            if (!can() || Pm.get().perm("android.permission.VIBRATE", Pm.get().app.packageName) != 0) return;
++            StringBuilder s = new StringBuilder("shake");
++            if (e instanceof VibrationEffect.Waveform) {
++                VibrationEffect.Waveform w = (VibrationEffect.Waveform) e;
++                long[] ms = w.getTimings(); int[] how = w.getAmplitudes();
++                // times with and without strength in a row, the first one with; what goes on for ever does so for ten seconds
++                ArrayList<Long> l = new ArrayList<>();
++                long all = 0;
++                for (int i = 0, n = 0; i < ms.length && all < 10000 && n < 500; n++) {
++                    boolean on = how[i] != 0;
++                    if (l.isEmpty() && !on) l.add(0L);
++                    int k = l.size() - 1;
++                    if (k >= 0 && on == (k % 2 == 0)) l.set(k, l.get(k) + ms[i]); else l.add(ms[i]);
++                    all += ms[i];
++                    if (++i == ms.length && w.getRepeatIndex() >= 0) i = w.getRepeatIndex();
++                }
++                for (long v : l) s.append(' ').append(v);
++            } else s.append(' ').append(e instanceof VibrationEffect.OneShot ? ((VibrationEffect.OneShot) e).getDuration() : 20);
++            Sys.host(s.toString());
++        }
++        public void cancelVibrate(IBinder t) { if (can()) Sys.host("shake 0"); }
+         public int[] areEffectsSupported(int[] e) { int[] r = new int[e.length]; Arrays.fill(r, Vibrator.VIBRATION_EFFECT_SUPPORT_NO); return r; }
+         public boolean[] arePrimitivesSupported(int[] p) { return new boolean[p.length]; }
+     }
+diff --git a/java/tinydroid/Wm.java b/java/tinydroid/Wm.java
+index 752cad2..cc7d97b 100644
+--- a/java/tinydroid/Wm.java
++++ b/java/tinydroid/Wm.java
+@@ -535,6 +535,8 @@ public abstract class Wm extends IWindowManager.Stub {
+         KeyEvent e = new KeyEvent(down, time, action, key, action == 0 ? (int) h[1] : 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
+         Sys.send(focus.in, e);
+     }
++    /** From something that is neither a finger nor a key of the keyboard: it goes to whoever has the focus. */
++    void aside(InputEvent e) { if (focus != null) Sys.send(focus.in, e); }
+     /** An event that somebody has made: a test. It goes where one from the machine would, as it is. Mode 0: nobody waits for what comes of it. */
+     boolean inject(InputEvent e, int mode) {
+         Handler h = new Handler(Boot.looper);

@@ -2,6 +2,8 @@ import { toast } from 'sonner'
 import { appId, megabytesOfDownload } from '@/lib/format'
 import { settings } from '@/lib/settings'
 import { createStore } from '@/lib/store'
+import { follow } from './motion'
+import { followPad, rumble } from './pad'
 import { KEY, keyCode, pair, textDiff, wheelDrag, type FromDevice, type PackList, type Stats, type ToDevice, isApp } from './protocol'
 
 export type Phase = 'loading' | 'starting' | 'running' | 'taken' | 'stopped' | 'failed'
@@ -30,6 +32,8 @@ export interface DeviceState {
   recording: boolean
   /** an app hears what the microphone hears */
   listening: boolean
+  /** an app wants to know how the device moves */
+  sensing: boolean
   /** crashes and stops in the log that nobody has looked at yet */
   unseen: number
 }
@@ -60,7 +64,7 @@ const LOG_LIMIT = 4000
 
 const blank = (): DeviceState => ({
   phase: 'loading', demo: false, progress: null, app: '', drawn: false, since: 0, size: [720, 1280], online: null, persistent: null,
-  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, unseen: 0,
+  bundled: [], installed: [], stats: null, bootMs: null, problem: '', recording: false, listening: false, sensing: false, unseen: 0,
 })
 
 export const deviceState = createStore<DeviceState>(blank())
@@ -121,6 +125,7 @@ export class Device {
   private gain: GainNode | null = null
   private heard = 0
   private volume = 1
+  private still: (() => void) | null = null
   private readonly notes = new Map<string, Notification>()
   private recorder: MediaRecorder | null = null
 
@@ -176,6 +181,7 @@ export class Device {
   dispose() {
     this.stopRecording()
     void this.listenFor(false)
+    this.moveFor(false)
     this.ending.abort()
     this.worker.terminate()
     void this.audio?.close()
@@ -249,6 +255,8 @@ export class Device {
     } else if (kind === 'pick') document.dispatchEvent(new Event('phonetab:pick'))
     else if (kind === 'removed') deviceState.set(s => ({ ...s, installed: s.installed.filter(p => p !== value) }))
     else if (kind === 'kept') toast.success('The file is in the downloads of the device', { description: value })
+    else if (kind === 'sense') this.moveFor(value === '1')
+    else if (kind === 'shake') this.vibrate(value.split(' ').map(Number))
     else if (kind === 'mic') void this.listenFor(value === '1')
     else if (kind === 'place') {
       settings.patch({ panel: 'settings' })
@@ -261,6 +269,21 @@ export class Device {
       deviceState.patch({ phase: 'stopped', problem: value.slice(0, 200) })
       setTimeout(() => this.ready && !this.ending.signal.aborted && this.send({ t: 'open', what: '' }), 3500)
     }
+  }
+
+  /** An app wants to know how the device moves, or none does any more. */
+  private moveFor(on: boolean) {
+    this.still?.()
+    this.still = on ? follow(d => this.send({ t: 'sense', d })) : null
+    deviceState.patch({ sensing: on })
+  }
+
+  /** A phone shakes, or a controller. On a computer without one it is to be seen. */
+  private vibrate(ms: number[]) {
+    if (navigator.vibrate?.(ms) && matchMedia('(pointer: coarse)').matches) return
+    const all = ms.reduce((a, b) => a + b, 0)
+    if (rumble(ms) || !all || matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    this.canvas.animate([0, -3, 3, -2, 2, 0].map(x => ({ transform: `translateX(${x}px)` })), { duration: 80, iterations: Math.min(12, Math.ceil(all / 80)) })
   }
 
   /** An app has copied a text. Some browsers let a page do the same only right after a click. */
@@ -410,6 +433,7 @@ export class Device {
     // fingers after the first one, on a screen that can be touched: their numbers begin far above those that the device gives to keys
     const more = new Map<number, number>()
 
+    on.signal.addEventListener('abort', followPad(s => this.send({ t: 'pad', s })))
     canvas.addEventListener('mousedown', e => { if (this.writing) e.preventDefault() }, on)
     canvas.addEventListener('pointerdown', e => {
       if (!e.isPrimary && e.pointerType === 'touch') {

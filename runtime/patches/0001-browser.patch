@@ -1,3 +1,27 @@
+diff --git a/core/src/a64/activity.rs b/core/src/a64/activity.rs
+index 297fbd9..16eef2b 100644
+--- a/core/src/a64/activity.rs
++++ b/core/src/a64/activity.rs
+@@ -1,5 +1,5 @@
+ //! Applications without Java: android.app.NativeActivity, its input queue, and what else native code asks libandroid for:
+-//! the events, the configuration, and sensors, of which there are none.
++//! the events and the configuration.
+ use super::hle::*;
+ use super::jni::{global, lookup};
+ use super::proc::*;
+@@ -247,11 +247,7 @@ pub fn functions(r: &mut dyn Table) {
+     cs! { "Mcc", c, v => c.mcc = v as u16; "Mnc", c, v => c.mnc = v as u16; "Orientation", c, v => c.orient = v as u8; "Touchscreen", c, v => c.touch = v as u8; "Density", c, v => c.density = v as u16; "Keyboard", c, v => c.kbd = v as u8; "Navigation", c, v => c.nav = v as u8;
+         "SdkVersion", c, v => c.sdk = v as u16; "ScreenWidthDp", c, v => c.wdp = v as u16; "ScreenHeightDp", c, v => c.hdp = v as u16; "SmallestScreenWidthDp", c, v => c.smallest = v as u16; }
+ 
+-    // ---- sensors: a manager without any ----
+-    for n in ["ASensorManager_getInstance", "ASensorManager_getInstanceForPackage", "ASensorManager_createEventQueue"] { r.f(n, |_, _| Ok(4096)); }
+-    r.f("ASensorManager_getSensorList", |_, c| { if x!(c, 1) != 0 { static NONE: u64 = 0; unsafe { *(x!(c, 1) as usize as *mut u64) = &NONE as *const u64 as usize as u64; } } Ok(0) });
+-    for n in ["ASensorManager_getDefaultSensor", "ASensorManager_getDefaultSensorEx", "ASensorManager_destroyEventQueue", "ASensorEventQueue_hasEvents", "ASensorEventQueue_getEvents", "ASensor_getName", "ASensor_getVendor", "ASensor_getType", "ASensor_getMinDelay", "ASensor_getStringType"] { r.f(n, |_, _| Ok(0)); }
+-    for n in ["ASensorEventQueue_enableSensor", "ASensorEventQueue_disableSensor", "ASensorEventQueue_setEventRate", "ASensorEventQueue_registerSensor"] { r.f(n, |_, _| Ok(-22i32 as u32 as u64)); }
++    crate::fw::sense::functions(r);
+ 
+     // ---- the beat: a timer at the thread's looper, which calls one waiting function after the other ----
+     r.f("AChoreographer_getInstance", |vm, _| Ok(if looper_of(vm) == 0 { 0 } else { 4096 }));
 diff --git a/core/src/a64/cpu.rs b/core/src/a64/cpu.rs
 index 5afb40f..fedc116 100644
 --- a/core/src/a64/cpu.rs
@@ -154,13 +178,18 @@ index e0dd9a2..ee64283 100644
 +    pub fn all_rest(&mut self) { (self.fr.ahead, self.fr.noise, self.fr.polite, self.fr.brush) = (0, 0, false, 0); }
  }
 diff --git a/core/src/fw/bits.rs b/core/src/fw/bits.rs
-index a86a24d..4ecb22e 100644
+index a86a24d..4f40f53 100644
 --- a/core/src/fw/bits.rs
 +++ b/core/src/fw/bits.rs
-@@ -99,10 +99,4 @@ pub fn register(n: &mut Nats) {
-     n.class("Landroid/hardware/SystemSensorManager;");
-     for s in ["nativeClassInit", "nativeGetSensorAtIndex", "nativeGetDynamicSensors", "nativeIsDataInjectionEnabled", "nativeDestroyDirectChannel"] { n.n(s, |_, _| Ok(0)); }
-     n.n("nativeCreate", |_, _| Ok(1));
+@@ -94,15 +94,4 @@ pub fn register(n: &mut Nats) {
+     for s in ["execv", "execve"] { n.n(s, |vm, _| errno(vm, "execve", EACCES)); }
+     n.n("waitpid", |vm, _| errno(vm, "waitpid", 10));
+     n.n("getpgid", |_, _| Ok(4321));
+-
+-    // no sensors: the first one is not there
+-    n.class("Landroid/hardware/SystemSensorManager;");
+-    for s in ["nativeClassInit", "nativeGetSensorAtIndex", "nativeGetDynamicSensors", "nativeIsDataInjectionEnabled", "nativeDestroyDirectChannel"] { n.n(s, |_, _| Ok(0)); }
+-    n.n("nativeCreate", |_, _| Ok(1));
 -
 -    // no microphone: how much room a recording would need can be told, making one fails as when the microphone is taken
 -    n.class("Landroid/media/AudioRecord;");
@@ -168,6 +197,22 @@ index a86a24d..4ecb22e 100644
 -    n.n("native_setup", |_, _| Ok(-20i32 as u32 as u64));
 -    for s in ["native_finalize", "native_release", "native_stop"] { n.n(s, |_, _| Ok(0)); }
  }
+diff --git a/core/src/fw/device.rs b/core/src/fw/device.rs
+index cb507a5..789bc48 100644
+--- a/core/src/fw/device.rs
++++ b/core/src/fw/device.rs
+@@ -4,11 +4,6 @@ use crate::natives::lang::err;
+ use crate::vm::*;
+ 
+ pub fn register(n: &mut Nats) {
+-    n.class("Landroid/hardware/SystemSensorManager;");
+-    for s in ["nativeCreateDirectChannel", "nativeConfigDirectChannel"] { n.n(s, |_, _| Ok(0)); }
+-    n.n("nativeSetOperationParameter", |_, _| Ok(-1i32 as u32 as u64));
+-    n.class("Landroid/hardware/SystemSensorManager$BaseEventQueue;");
+-    for s in ["nativeInitBaseEventQueue", "nativeEnableSensor", "nativeDisableSensor", "nativeDestroySensorEventQueue", "nativeFlushSensor", "nativeInjectSensorData"] { n.n(s, |_, _| Ok(0)); }
+     // none: which volume belongs to what sounds is then said by the usual table (AudioAttributes)
+     n.class("Landroid/media/audiopolicy/AudioProductStrategy;"); n.n("native_list_audio_product_strategies", |_, _| Ok(0));
+     n.class("Landroid/media/audiopolicy/AudioVolumeGroup;"); n.n("native_list_audio_volume_groups", |_, _| Ok(0));
 diff --git a/core/src/fw/gl.rs b/core/src/fw/gl.rs
 index 28c19a5..4f069fe 100644
 --- a/core/src/fw/gl.rs
@@ -181,24 +226,37 @@ index 28c19a5..4f069fe 100644
      if !vm.ext.fw.game && vm.ext.fw.big < 400 { big(vm, &win); }
      let e = egl(vm);
      let s = e.surfs.get_mut(&h).unwrap();
+diff --git a/core/src/fw/input.rs b/core/src/fw/input.rs
+index c0ef3ca..1c0cf00 100644
+--- a/core/src/fw/input.rs
++++ b/core/src/fw/input.rs
+@@ -213,6 +213,7 @@ pub fn deliver(vm: &mut Vm, c: Cb) -> NRes {
+             let m = vm.method(c, "input", "(IFFJII)V");
+             Err(Trap::call(m, &[e.action as u32, e.x.to_bits(), e.y.to_bits(), e.time as u32, (e.time >> 32) as u32, e.key as u32, e.meta as u32]))
+         }
++        Cb::Sense(q, s, v, at) => super::sense::deliver(vm, q, s, v, at),
+         Cb::Vsync(_) => Ok(0),
+     }
+ }
 diff --git a/core/src/fw/mod.rs b/core/src/fw/mod.rs
-index 3497dbd..cb36b6e 100644
+index 3497dbd..96258db 100644
 --- a/core/src/fw/mod.rs
 +++ b/core/src/fw/mod.rs
-@@ -3,6 +3,7 @@
+@@ -3,6 +3,8 @@
  pub mod anim;
  pub mod assets;
  pub mod audio;
 +pub mod mic;
++pub mod sense;
  pub mod bits;
  pub mod codec;
  pub mod decoder;
-@@ -40,14 +41,14 @@ use std::rc::{Rc, Weak};
+@@ -40,14 +42,14 @@ use std::rc::{Rc, Weak};
  pub struct Fw {
      pub tv_offs: Option<[u32; 7]>, pub lanes: Vec<Rc<proxy::Lane>>, pub copies: Vec<proxy::Copy>, pub apks: Vec<(String, i64, Weak<res::Apk>)>, /* the framework with its words in all languages */ pub words: Option<Rc<res::Apk>>, /* resources that apps have made at run time */ pub made: Vec<&'static [u8]>, /* folders in APKs from which libraries are loaded */ pub inside: Vec<String>, pub loopers: Vec<os::Looper>, pub receivers: Vec<(u32, u32)>, pub frames: u32, /* handed to a SurfaceTexture: video */ pub pictures: u32,
      pub auto_seen: Set<MethodId>, /* threads that call in the name of another user */ pub callers: Vec<(u32, i32)>, pub synth: Map<ClassId, ClassId>, /* our own DEX file, and in it the class with all services */ pub own: (u32, ClassId), pub trim: bool, pub log_min: i32, /* for which version of Android the app was made */ pub target: i32, pub ram_mb: u32, /* mode for games: no limit for memory */ pub game: bool, /* the picture whose parts were wanted last */ pub look: Option<pict::Look>, pub ledger: ledger::Ledger, pub held: ledger::Held, /* pictures of OpenGL that filled the screen */ pub big: u32,
 -    pub audio: audio::Audio, pub java: Map<MethodId, MethodId>, pub main_looper: u32, pub rt_at: u64, pub anims: anim::Anims, pub bmp565: bool, /* big pictures that are not on the screen are packed or let go */ pub photos: Vec<graphics::Seen>, /* colour spaces of pictures that have no name */ pub spaces: Vec<crate::gfx::space::Space>, /* 1 + the thread that has just asked a picture for its format that is smaller than what the app wanted */ pub lean: u32,
-+    pub mic: mic::Mic, pub audio: audio::Audio, pub java: Map<MethodId, MethodId>, pub main_looper: u32, pub rt_at: u64, pub anims: anim::Anims, pub bmp565: bool, /* big pictures that are not on the screen are packed or let go */ pub photos: Vec<graphics::Seen>, /* colour spaces of pictures that have no name */ pub spaces: Vec<crate::gfx::space::Space>, /* 1 + the thread that has just asked a picture for its format that is smaller than what the app wanted */ pub lean: u32,
++    pub sense: sense::Sense, pub mic: mic::Mic, pub audio: audio::Audio, pub java: Map<MethodId, MethodId>, pub main_looper: u32, pub rt_at: u64, pub anims: anim::Anims, pub bmp565: bool, /* big pictures that are not on the screen are packed or let go */ pub photos: Vec<graphics::Seen>, /* colour spaces of pictures that have no name */ pub spaces: Vec<crate::gfx::space::Space>, /* 1 + the thread that has just asked a picture for its format that is smaller than what the app wanted */ pub lean: u32,
      pub face: Option<Rc<Face>>, /* pictures whose pixels native code works with, by the handle that Java has of them */ pub locked: Vec<(u64, Rc<crate::gfx::paint::Bmp>)>, pub fonts: Vec<((usize, usize), Rc<Font>)>, pub font_id: u32, pub axes: std::collections::HashMap<u64, Vec<(u32, f32)>>, pub shaper: Shaper, pub cuts: [Option<Option<crate::gfx::breaks::Rules>>; 7], pub clusters: Option<crate::gfx::breaks::Clusters>,
      pub screen: view::Screen, pub crew: view::Crew, pub surfs: Vec<Weak<RefCell<view::Surf>>>, /* released handles of Surfaces, and the thread that did it */ pub gone: Vec<(u32, i64)>, pub surf_id: u64, pub boards: Vec<view::Board>, pub stack: Vec<view::Shown>, pub draw_ops: u64,
      pub chans: Vec<u32>, /* key events that a window has and has not answered yet */ pub keys: Vec<(u32, u32)>, pub seq: u32, pub cache_dir: String, pub ui: sysui::Ui, pub pulse: pulse::Pulse, pub web: web::Web, pub cmds: Vec<String>, /* what has ended the app */ pub fall: crate::fall::Fall, pub pkg: String, /* a program may use the app in front (robot.rs) */ pub robot: bool, pub keymap: crate::keymap::Map, pub app_loader: u32, /* names that have no answer yet, see io::resolve */ pub asked: Vec<(String, u64)>, /* the network that the process chose */ pub bound: u32, pub zone: crate::zone::Zone, /* tzdata */ pub rules: Option<&'static [u8]>, inflated: Map<(usize, u32), &'static [u8]>,
@@ -206,18 +264,32 @@ index 3497dbd..cb36b6e 100644
  impl Default for Fw {
      fn default() -> Fw {
 -        Fw { crew: Default::default(), keymap: Default::default(), tv_offs: None, lanes: vec![], copies: vec![], apks: vec![], words: None, made: vec![], inside: vec![], photos: vec![], loopers: vec![], receivers: vec![], frames: 0, pictures: 0, auto_seen: Default::default(), callers: vec![], synth: Default::default(), own: (0, 0), trim: false, log_min: 0, target: 0, ram_mb: 512, game: false, look: None, ledger: Default::default(), held: Default::default(), big: 0, audio: Default::default(), java: Default::default(), main_looper: 0, rt_at: 0, anims: Default::default(), bmp565: true, spaces: vec![], lean: 0,
-+        Fw { mic: Default::default(), crew: Default::default(), keymap: Default::default(), tv_offs: None, lanes: vec![], copies: vec![], apks: vec![], words: None, made: vec![], inside: vec![], photos: vec![], loopers: vec![], receivers: vec![], frames: 0, pictures: 0, auto_seen: Default::default(), callers: vec![], synth: Default::default(), own: (0, 0), trim: false, log_min: 0, target: 0, ram_mb: 512, game: false, look: None, ledger: Default::default(), held: Default::default(), big: 0, audio: Default::default(), java: Default::default(), main_looper: 0, rt_at: 0, anims: Default::default(), bmp565: true, spaces: vec![], lean: 0,
++        Fw { sense: Default::default(), mic: Default::default(), crew: Default::default(), keymap: Default::default(), tv_offs: None, lanes: vec![], copies: vec![], apks: vec![], words: None, made: vec![], inside: vec![], photos: vec![], loopers: vec![], receivers: vec![], frames: 0, pictures: 0, auto_seen: Default::default(), callers: vec![], synth: Default::default(), own: (0, 0), trim: false, log_min: 0, target: 0, ram_mb: 512, game: false, look: None, ledger: Default::default(), held: Default::default(), big: 0, audio: Default::default(), java: Default::default(), main_looper: 0, rt_at: 0, anims: Default::default(), bmp565: true, spaces: vec![], lean: 0,
              face: None, locked: vec![], fonts: vec![], font_id: 0, axes: Default::default(), shaper: Shaper::default(), cuts: [None; 7], clusters: None, screen: Default::default(), surfs: vec![], gone: vec![], surf_id: 0, boards: vec![], stack: vec![], draw_ops: 0, chans: vec![], keys: vec![], seq: 0, cache_dir: String::new(), ui: Default::default(), pulse: Default::default(), web: Default::default(), cmds: vec![], fall: Default::default(), pkg: String::new(), robot: false, app_loader: 0, asked: vec![], bound: 0, zone: Default::default(), rules: None, inflated: Default::default() }
      }
  }
-@@ -110,6 +111,7 @@ pub fn register(n: &mut Nats) {
+@@ -110,6 +112,8 @@ pub fn register(n: &mut Nats) {
      anim::register(n);
      input::register(n);
      audio::register(n);
 +    mic::register(n);
++    sense::register(n);
      tunes::register(n);
      codec::register(n);
      script::register(n);
+diff --git a/core/src/fw/os.rs b/core/src/fw/os.rs
+index 9e997b7..a9d49da 100644
+--- a/core/src/fw/os.rs
++++ b/core/src/fw/os.rs
+@@ -70,7 +70,7 @@ fn renumber(d: &mut [u8], kind: u32, f: &mut dyn FnMut(u32) -> Option<u32>) {
+ fn clear(vm: &mut Vm, p: &mut Parcel) { for g in p.objs.drain(..) { vm.drop_global(g); } p.d = Vec::new(); p.pos = 0; for fd in std::mem::take(&mut p.fds) { let _ = crate::a64::proc::close(vm, fd); } p.anys.clear(); }
+ 
+ // ---- looper ----
+-pub enum Cb { Vsync(u32), Input(u32, InputEv), Call(u32, &'static str, &'static str, Vec<u32>) }
++pub enum Cb { /* queue, sensor, what it says, when */ Sense(u64, i32, [f32; 5], u64), Vsync(u32), Input(u32, InputEv), Call(u32, &'static str, &'static str, Vec<u32>) }
+ #[derive(Clone, Copy, Debug)]
+ /// `time` in ns, `meta`: what is held with a key, and with a finger (`key` is 0) which one it is: 0 for that of the mouse, others for keys that stand for one (keymap.rs)
+ pub struct InputEv { pub action: i32, pub x: f32, pub y: f32, pub time: i64, pub key: i32, pub meta: i32 }
 diff --git a/core/src/fw/view.rs b/core/src/fw/view.rs
 index 44b0d77..06290a2 100644
 --- a/core/src/fw/view.rs
@@ -503,7 +575,7 @@ index 808a3d6..1c75c95 100644
  pub mod lang;
  pub mod loader;
 diff --git a/core/src/machine.rs b/core/src/machine.rs
-index 6490b1b..c00cc83 100644
+index 6490b1b..597e4cc 100644
 --- a/core/src/machine.rs
 +++ b/core/src/machine.rs
 @@ -418,8 +418,10 @@ impl Machine {
@@ -519,10 +591,12 @@ index 6490b1b..c00cc83 100644
          if action == 0 { wake(&mut self.vm, now); }
          self.vm.ext.fw.pulse.hand = now;
          // a finger on the status bar pulls down what is there, if there is something; the app hears nothing of it
-@@ -432,6 +434,15 @@ impl Machine {
+@@ -432,6 +434,17 @@ impl Machine {
          self.went = if action == 2 { ms } else { 0 };
          crate::fw::input::inject(&mut self.vm, InputEv { action, x, y, time: now as i64, key: 0, meta: 0 });
      }
++    /// How the device is held, and how it moves
++    pub fn sensed(&mut self, m: &crate::fw::sense::Motion) { crate::fw::sense::sensed(&mut self.vm, m) }
 +    /// What the microphone has heard, 48,000 numbers a second; None: the host does not let us hear
 +    pub fn heard(&mut self, d: Option<&[i16]>) { self.vm.ext.fw.mic.deaf = d.is_none(); if let Some(d) = d { crate::fw::mic::heard(&mut self.vm, d); } }
 +    /// A further finger, besides the one of `touch`: 0 down, 1 up, 2 move, 3 cancel. `who` is any number that keys do not use (keymap.rs)
@@ -536,13 +610,16 @@ index 6490b1b..c00cc83 100644
      pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
          let now = self.vm.host.now();
 diff --git a/core/src/vm.rs b/core/src/vm.rs
-index 157f7eb..8397572 100644
+index 157f7eb..90f1e16 100644
 --- a/core/src/vm.rs
 +++ b/core/src/vm.rs
-@@ -348,6 +348,10 @@ pub trait Host {
+@@ -348,6 +348,13 @@ pub trait Host {
      fn listening(&self) -> bool { false }
      /// 48 kHz stereo, just played.
      fn audio(&mut self, _pcm: &[i16]) {}
++    /// Does the host know how the device is held and moves? Then `sense` says from when to when somebody wants to hear it (`Machine::sensed`).
++    fn moves(&self) -> bool { false }
++    fn sense(&mut self, _on: bool) {}
 +    /// Is there a microphone that apps could hear?
 +    fn mic(&self) -> bool { false }
 +    /// Somebody records from now on, or nobody any more. What is heard comes through `Machine::heard`.
@@ -550,7 +627,7 @@ index 157f7eb..8397572 100644
      /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
      fn web(&mut self, _cmd: &str) -> bool { false }
      /// The next thing it has said: the number of a page, and a message of the DevTools protocol.
-@@ -1109,6 +1113,8 @@ impl Vm {
+@@ -1109,6 +1116,8 @@ impl Vm {
                  if lead != 0 { pick = lead; if self.fr.then == 0 { self.fr.then = hint; } }
                  let other = pick;
                  if strict && !ahead { pick = self.first(loud, front, pick, now); }
@@ -637,7 +714,7 @@ index e30b538..91801ac 100644
      a.push(format!("{OFF}{}", browser::OFF));
      browser::more(&mut a);
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..6396d6e 100644
+index a48d0f5..ead91cc 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -679,10 +756,12 @@ index a48d0f5..6396d6e 100644
  /// Linear memory minus what was never touched: parts of mapped files that
  /// nobody has read, the card table of address space without a heap, and
  /// stacks and buffers as far as nobody has written to them.
-@@ -42,10 +57,35 @@ impl Host for H {
+@@ -42,10 +57,37 @@ impl Host for H {
      fn turned(&mut self, w: i32, h: i32) { event(&format!("turned {w} {h}")) }
      fn listening(&self) -> bool { unsafe { SOUND } }
      fn audio(&mut self, pcm: &[i16]) { unsafe { js_audio(pcm.as_ptr(), pcm.len()) } }
++    fn moves(&self) -> bool { true }
++    fn sense(&mut self, on: bool) { event(if on { "sense 1" } else { "sense 0" }) }
 +    fn mic(&self) -> bool { unsafe { js_mic() != 0 } }
 +    fn listen(&mut self, on: bool) { event(if on { "mic 1" } else { "mic 0" }) }
      fn now(&self) -> u64 { (unsafe { js_now() } * 1e6) as u64 + 1_000_000_000 }
@@ -715,7 +794,7 @@ index a48d0f5..6396d6e 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -55,6 +95,8 @@ static mut SOUND: bool = false;
+@@ -55,6 +97,8 @@ static mut SOUND: bool = false;
  pub extern "C" fn sound() { unsafe { SOUND = true } }
  static mut M: Option<Machine> = None;
  fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
@@ -724,7 +803,7 @@ index a48d0f5..6396d6e 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +118,22 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +120,24 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -742,6 +821,8 @@ index a48d0f5..6396d6e 100644
 +    web::home("", c.locale.split(',').next().unwrap_or(""), None);
 +    // the page takes files that apps hand out
 +    c.props.push(("tinydroid.out".into(), "true".into()));
++    // and it knows how the device is held, and can shake
++    c.props.push(("tinydroid.moves".into(), "true".into()));
 +    if js_mic() != 0 { c.props.push(("tinydroid.mic".into(), "true".into())); }
      for l in apps { if let Some((p, i)) = l.rsplit_once(' ') { f.bind(p, i.parse().unwrap_or(0)); } }
 -    let mut x = match Machine::new(Box::new(H), Box::new(f), &jars, &c) { Ok(x) => x, Err(e) => { log(7, &e); return 2; } };
@@ -749,7 +830,7 @@ index a48d0f5..6396d6e 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +148,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +152,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -759,7 +840,7 @@ index a48d0f5..6396d6e 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +160,57 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +164,63 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -769,6 +850,12 @@ index a48d0f5..6396d6e 100644
 +/// Where the device is, for apps that may know it (tinydroid.Places): latitude, longitude and metres that it may be off; nothing: nobody knows
 +#[no_mangle]
 +pub unsafe extern "C" fn place(p: *mut u8, n: usize) { let s = text_arg(p, n); let l = &mut m().vm.props; l.retain(|x| x.0 != "tinydroid.place"); if !s.is_empty() { l.push(("tinydroid.place".into(), s)); } }
++/// How the device is held and how it moves (tinydroid_core::fw::sense::Motion)
++#[no_mangle]
++pub extern "C" fn sensed(ax: f32, ay: f32, az: f32, gx: f32, gy: f32, gz: f32, x: f32, y: f32, z: f32, w: f32) { m().sensed(&tinydroid_core::fw::sense::Motion { acc: [ax, ay, az], gyro: [gx, gy, gz], q: [x, y, z, w] }) }
++/// A controller for games: `on` with its name, `off`, `k` with 0 (down) or 1 and a key, or `m` with what its sticks say (tinydroid.Pad)
++#[no_mangle]
++pub unsafe extern "C" fn pad(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Pad;", "said(Ljava/lang/String;)V", &s) }
 +/// What somebody has copied outside of the device and pastes now
 +#[no_mangle]
 +pub unsafe extern "C" fn clip(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Misc$Clip;", "arrive(Ljava/lang/String;)V", &s) }
@@ -817,7 +904,7 @@ index a48d0f5..6396d6e 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +225,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +235,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -837,7 +924,7 @@ index a48d0f5..6396d6e 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..937820f 100644
+index 3c12084..46f9bb1 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -850,7 +937,7 @@ index 3c12084..937820f 100644
  const APK = 100, STORE = 1000;   // sources below 100 are packs, then the user's APKs, then the store
  const src = {}, sync = new FileReaderSync(), dec = new TextDecoder(), enc = new TextEncoder();
 -let heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
-+let spot = '', hears = false, gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
++let spot = '', hears = false, moves = false, pad = '', gpu = null, net = null, web = null, heard = false, cfg, module, ex = null, mem, ctx, W, H, timer = 0, running = false, next = null, frames = 0, busy = 0, saved = 0, now_ = '';
  const chan = new MessageChannel();
 -chan.port1.onmessage = () => loop();
 +chan.port1.onmessage = () => { asked = false; loop(); };
@@ -884,11 +971,12 @@ index 3c12084..937820f 100644
  async function loadApks() {
    if (!root) return;
    try { const d = await root.getDirectoryHandle('apk', { create: true }); for await (const [n, h] of d.entries()) { if (!n.endsWith('.apk')) continue; const f = await h.getFile(); apks.set('/data/app/' + n, napk); src[napk++] = { size: f.size, blob: f }; } } catch { }
-@@ -99,6 +120,13 @@ const env = {
+@@ -99,6 +120,14 @@ const env = {
      const e = str(p, n);
      if (e === 'home') next = ''; else if (e.startsWith('open ')) next = e.slice(5);
      else if (e.startsWith('removed ')) { const f = e.slice(8); delete src[apks.get(f)]; apks.delete(f); root?.getDirectoryHandle('apk').then(d => d.removeEntry(f.slice(10))).catch(() => { }); }
 +    if (e.startsWith('mic ')) hears = e === 'mic 1';
++    if (e.startsWith('sense ')) moves = e === 'sense 1';
 +    // what apps copy and notify about is nobody's business but the user's: it does not go into the log
 +    if (e.startsWith('clip ')) { post({ clip: e.slice(5) }); return; }
 +    if (e.startsWith('note ')) { post({ note: e.slice(5).split('\n') }); return; }
@@ -898,7 +986,7 @@ index 3c12084..937820f 100644
      // the device was turned: the canvas follows with the next picture
      if (e.startsWith('turned ')) { turned = e.slice(7).split(' ').map(Number); return; }
      post({ event: e, at: performance.now() });
-@@ -117,6 +145,24 @@ const env = {
+@@ -117,6 +146,24 @@ const env = {
    },
    js_store_free: id => { if (src[id]) limbo.push(...src[id].ext); delete src[id]; },
    js_meta: p => { if (meta && p) bytes(p, meta.length).set(meta); return meta ? meta.length : 0; },
@@ -923,7 +1011,7 @@ index 3c12084..937820f 100644
    js_commit: (p, n) => commit(bytes(p, n).slice()),
    js_keep: (p, n) => { const k = new Set(new Uint32Array(mem.buffer, p, n)); for (const i in src) if (+i >= STORE && !k.has(+i)) env.js_store_free(+i); },
  };
-@@ -130,17 +176,19 @@ function loop() {
+@@ -130,17 +177,19 @@ function loop() {
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
    busy += performance.now() - t;
@@ -935,7 +1023,7 @@ index 3c12084..937820f 100644
 +  if (d < 1) soon(); else timer = setTimeout(loop, Math.min(d, 1000));
  }
 -function stop() { running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
-+function stop() { if (hears) { hears = false; post({ event: 'mic 0' }); } gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
++function stop() { if (hears) { hears = false; post({ event: 'mic 0' }); } if (moves) { moves = false; post({ event: 'sense 0' }); } gpu?.end(); net?.end(); web?.end(); gpu = net = web = null; running = false; clearTimeout(timer); ex = null; mem = null; next = null; }
  setInterval(() => {
    if (!running) return;
    const s = new Float64Array(mem.buffer, ex.stats(), 8);
@@ -945,7 +1033,7 @@ index 3c12084..937820f 100644
  }, 1000);
  async function fetchPack(i, tell) {
    const s = src[i]; if (s) return s;
-@@ -164,6 +212,9 @@ async function start(what) {
+@@ -164,6 +213,9 @@ async function start(what) {
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
    ex = i.exports; mem = ex.memory;
@@ -955,15 +1043,16 @@ index 3c12084..937820f 100644
    const t = performance.now();
    turned = [W, H];
    const r = ex.boot(W, H, cfg.dpi, cfg.level || 5, ...put(what), ...put([here(), ...[...apks].map(a => a[0] + ' ' + a[1])].join('\n')));
-@@ -171,6 +222,7 @@ async function start(what) {
+@@ -171,6 +223,8 @@ async function start(what) {
    if (r) { stop(); return; }
    if (cfg.trace) ex.trace(cfg.trace);
    if (heard) ex.sound();
 +  if (spot) ex.place(...put(spot));
++  if (pad) ex.pad(...put('on ' + pad));
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -190,20 +242,35 @@ const on = {
+@@ -190,20 +244,39 @@ const on = {
    },
    open(m) { if (running) save(); return start(m.what); },
    async add(m) {
@@ -1002,6 +1091,10 @@ index 3c12084..937820f 100644
 +  compose(m) { if (running) { ex.compose(...put(m.s)); soon(); } },
 +  // where the device is: latitude, longitude, metres that it may be off; null: nobody knows
 +  place(m) { spot = m.at ? m.at.join(' ') : ''; if (running) ex.place(...put(spot)); },
++  // how the device is held and moves: ten numbers
++  sense(m) { if (moves) { ex.sensed(...m.d); soon(); } },
++  // a controller for games came, went, or somebody uses it; the next app gets to know it as well
++  pad(m) { if (m.s.startsWith('on ')) pad = m.s.slice(3); else if (m.s === 'off') pad = ''; if (running) { ex.pad(...put(m.s)); soon(); } },
 +  clip(m) { if (running) { ex.clip(...put(m.s)); soon(); } },
 +  note(m) { if (running) { ex.note(...put(m.key)); soon(); } },
 +  // what the microphone hears: 48 kHz, one number for each moment; without `pcm` the page may not listen
