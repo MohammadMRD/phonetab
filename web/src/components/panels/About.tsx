@@ -22,7 +22,7 @@ export function About() {
         <ul className="list-disc space-y-1.5 pl-4 marker:text-muted-foreground">
           <li>Apps reach the network only through a relay, because a web page cannot open connections itself. Settings shows if there is one.</li>
           <li>Web pages inside of apps need the local server of PhoneTab, and Chrome on that computer.</li>
-          <li>Apps can record sound and films, but some of them bring their own way to do that, which does not work yet.</li>
+          <li>Apps can record sound and films, except those that do it in native code. Films need a browser that can encode H.264.</li>
           <li>All of an app shares one processor, where a phone has eight, so heavy ones are slower. The first start of a large app can take half a minute.</li>
           <li>No Play Store. microG, under Settings, stands in for the services of Google in some apps.</li>
           <li>Bluetooth only in Chrome and Edge, and only with devices of Bluetooth Low Energy.</li>

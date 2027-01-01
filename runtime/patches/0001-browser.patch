@@ -197,6 +197,19 @@ index a86a24d..4f40f53 100644
 -    n.n("native_setup", |_, _| Ok(-20i32 as u32 as u64));
 -    for s in ["native_finalize", "native_release", "native_stop"] { n.n(s, |_, _| Ok(0)); }
  }
+diff --git a/core/src/fw/codec.rs b/core/src/fw/codec.rs
+index 7f2d387..92dd3b2 100644
+--- a/core/src/fw/codec.rs
++++ b/core/src/fw/codec.rs
+@@ -39,7 +39,7 @@ pub fn register(n: &mut Nats) {
+     n.class("Landroid/media/MediaCodec;");
+     for s in ["native_init", "native_setup", "native_finalize", "native_release", "native_reset", "native_setCallback", "native_enableOnFrameRenderedListener", "native_configure", "native_setSurface", "native_setInputSurface", "native_start", "native_stop", "native_flush",
+         "native_dequeueInputBuffer", "native_queueInputBuffer", "native_dequeueOutputBuffer", "releaseOutputBuffer(IZZJ)V", "getBuffer", "getBuffers", "getImage", "getFormatNative", "getOutputFormatNative", "native_getMetrics", "getOwnCodecInfo", "getCanonicalName"] { n.n(s, java); }
+-    n.n("setParameters([Ljava/lang/String;[Ljava/lang/Object;)V", |_, _| Ok(0));
++    for s in ["createInputSurface", "createPersistentInputSurface", "native_releasePersistentInputSurface", "signalEndOfInputStream", "setParameters([Ljava/lang/String;[Ljava/lang/Object;)V"] { n.n(s, java); }
+     n.n("setVideoScalingMode", |_, _| Ok(0));
+ 
+     n.class("Landroid/media/MediaPlayer;");
 diff --git a/core/src/fw/device.rs b/core/src/fw/device.rs
 index cb507a5..2a7f045 100644
 --- a/core/src/fw/device.rs
@@ -658,10 +671,18 @@ index 6490b1b..4133c6a 100644
      pub fn wheel(&mut self, x: f32, y: f32, dx: f32, dy: f32, notch: bool) {
          let now = self.vm.host.now();
 diff --git a/core/src/natives/sqlite.rs b/core/src/natives/sqlite.rs
-index 54ccf09..5c52153 100644
+index 54ccf09..01836c9 100644
 --- a/core/src/natives/sqlite.rs
 +++ b/core/src/natives/sqlite.rs
-@@ -183,6 +183,10 @@ unsafe extern "C" fn f_reserved(f: *mut File, o: *mut c_int) -> c_int { *o = (lk
+@@ -112,6 +112,7 @@ unsafe extern "C" fn x_open(_v: *mut Vfs, n: *const c_char, f: *mut File, fl: c_
+     let mut id = ident(fs().fstat(h), &p);
+     // the journal was opened on the side, and another connection has deleted it since
+     if makes && ident(fs().stat(&p, true), &p) != id { fs().close(h); fs().hasty(); match fs().open(&p, o, 0o600) { Ok(k) => { h = k; id = ident(fs().fstat(h), &p); } Err(_) => return 14 } }
++    if fl & 0x100 != 0 && !["/data/user/", "/data/user_de/", "/data/data/"].iter().any(|d| p.starts_with(d)) { COMMON.insert(id); }
+     *f = File { io: &IO, h, level: 0, id, name: CString::new(p).unwrap_or_default().into_raw(), temp: fl & 8 != 0, journal: fl & 0x800 != 0, shm: false, reads: 0, writes: 0 };
+     if (*f).journal { *JOURNALS.entry(id).or_default() += 1; }
+     if !out.is_null() { *out = fl; }
+@@ -183,6 +184,15 @@ unsafe extern "C" fn f_reserved(f: *mut File, o: *mut c_int) -> c_int { *o = (lk
  unsafe extern "C" fn f_control(_: *mut File, _: c_int, _: *mut c_void) -> c_int { 12 }
  unsafe extern "C" fn f_sector(_: *mut File) -> c_int { 4096 }
  unsafe extern "C" fn f_caps(_: *mut File) -> c_int { 0x200 | 0x800 | 0x1000 } // appends are safe, nobody deletes a file that is open, power never fails
@@ -669,6 +690,11 @@ index 54ccf09..5c52153 100644
 +/// or writes by it: then he has not come to the end of what he does.)
 +#[allow(static_mut_refs)]
 +pub fn others() { unsafe { for x in SHMS.values_mut() { if x.held == [0; 8] { for p in &mut x.parts { p.fill(0); } } } } }
++/// Databases that are not one app's alone, such as the list of all media
++static mut COMMON: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
++/// Is somebody in the middle of reading or writing one of those? The locks are known only here: until he is done, no other process may have its turn.
++#[allow(static_mut_refs)]
++pub fn within() -> bool { unsafe { COMMON.iter().any(|id| SHMS.get(id).is_some_and(|x| x.held != [0; 8]) || LOCKS.get(id).is_some_and(|l| l.reserved != 0 || l.pending != 0 || l.exclusive != 0)) } }
  /// A piece of the index. On a phone it is mapped from a file next to the database; here that file only has the right size.
  unsafe extern "C" fn f_map(f: *mut File, n: c_int, size: c_int, make: c_int, out: *mut *mut u64) -> c_int {
      let x = shm((*f).id);
@@ -685,7 +711,7 @@ index 78469e6..4fa7420 100644
      }
  }
 diff --git a/core/src/vfs.rs b/core/src/vfs.rs
-index b37575a..d66e451 100644
+index b37575a..e600bd8 100644
 --- a/core/src/vfs.rs
 +++ b/core/src/vfs.rs
 @@ -108,6 +108,8 @@ pub trait Fs {
@@ -705,7 +731,61 @@ index b37575a..d66e451 100644
      fn patience(&mut self, who: u32) { self.fs.patience(who) }
      fn gone(&mut self, who: u32) { self.fs.gone(who) }
      fn hasty(&mut self) { self.fs.hasty() }
-@@ -419,6 +422,29 @@ impl MemFs {
+@@ -313,7 +316,8 @@ pub trait Store {
+ enum Data { Static(&'static [u8]), Own(Vec<u8>), Far(u32, u64), Part(u32, u64, u64) }
+ /// `pin`: somebody has a pointer into the data. `gone`: unlinked while open.
+ struct MNode { data: Data, mtime: i64, ino: u64, pin: bool, gone: bool }
+-enum Ent { Dir(u64), File(Rc<RefCell<MNode>>) }
++/// A folder has its number, and when something in it came or went last
++enum Ent { Dir(u64, i64), File(Rc<RefCell<MNode>>) }
+ #[derive(Default)]
+ pub struct MemFs {
+     tree: BTreeMap<String, Ent>,
+@@ -326,7 +330,9 @@ pub struct MemFs {
+     dirty: bool,
+ }
+ impl MemFs {
+-    pub fn new() -> MemFs { let mut m = MemFs::default(); m.next = 2; m.tree.insert("/".into(), Ent::Dir(1)); m }
++    pub fn new() -> MemFs { let mut m = MemFs::default(); m.next = 2; m.tree.insert("/".into(), Ent::Dir(1, 0)); m }
++    /// Something in this folder has come or gone.
++    fn stir(&mut self, child: &str) { let now = self.clock; if let Some(Ent::Dir(_, t)) = self.tree.get_mut(Self::parent(child)) { *t = now; } }
+     fn ino(&mut self) -> u64 { self.next += 1; self.next }
+     fn norm(p: &str) -> String {
+         let mut v: Vec<&str> = Vec::new();
+@@ -342,7 +348,8 @@ impl MemFs {
+         let q = Self::parent(&p).to_string();
+         self.mkdirs(&q);
+         let i = self.ino();
+-        self.tree.insert(p, Ent::Dir(i));
++        self.stir(&p);
++        self.tree.insert(p, Ent::Dir(i, self.clock));
+     }
+     pub fn put(&mut self, p: &str, d: &'static [u8]) {
+         let p = Self::norm(p);
+@@ -353,7 +360,7 @@ impl MemFs {
+     }
+     fn st(e: &Ent) -> Stat {
+         match e {
+-            Ent::Dir(i) => Stat { mode: S_DIR | 0o771, size: 4096, mtime: 0, ino: *i, nlink: 2 },
++            Ent::Dir(i, t) => Stat { mode: S_DIR | 0o771, size: 4096, mtime: *t, ino: *i, nlink: 2 },
+             Ent::File(f) => { let f = f.borrow(); Stat { mode: S_REG | 0o660, size: f.len(), mtime: f.mtime, ino: f.ino, nlink: 1 } }
+         }
+     }
+@@ -399,7 +406,7 @@ impl MemFs {
+             pack(&(p.len() as u16).to_le_bytes());
+             pack(p.as_bytes());
+             match e {
+-                Ent::Dir(i) => { pack(&[0]); pack(&i.to_le_bytes()); }
++                Ent::Dir(i, _) => { pack(&[0]); pack(&i.to_le_bytes()); }
+                 Ent::File(f) => {
+                     let mut n = f.borrow_mut();
+                     let w = match n.data {
+@@ -416,14 +423,39 @@ impl MemFs {
+         for id in old { s.free(id); self.segs.remove(&id); }
+         pack(&(self.segs.len() as u32).to_le_bytes());
+         for (id, n) in &self.segs { pack(&id.to_le_bytes()); pack(&n.to_le_bytes()); }
++        // at the end, where whoever does not know of it stops reading
++        for e in self.tree.values() { if let Ent::Dir(_, t) = e { pack(&t.to_le_bytes()); } }
          self.dirty = false;
          Some(miniz_oxide::deflate::compress_to_vec(&z, 4))
      }
@@ -735,10 +815,141 @@ index b37575a..d66e451 100644
      /// Returns the store files that are in use.
      pub fn restore(&mut self, z: &[u8]) -> Option<Vec<u32>> {
          let d = miniz_oxide::inflate::decompress_to_vec(z).ok()?;
-@@ -1313,6 +1339,53 @@ mod tests {
+-        let mut o = 0;
+-        let mut take = |n: usize| { o += n; d.get(o - n..o) };
++        let o = std::cell::Cell::new(0);
++        let take = |n: usize| { o.set(o.get() + n); d.get(o.get() - n..o.get()) };
+         let u8_ = |b: &[u8]| u64::from_le_bytes(b.try_into().unwrap());
+         let next = u8_(take(8)?);
+         let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
+@@ -432,7 +464,7 @@ impl MemFs {
+             let l = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
+             let p = String::from_utf8(take(l)?.to_vec()).ok()?;
+             let k = take(1)?[0];
+-            if k == 0 { tree.insert(p, Ent::Dir(u8_(take(8)?))); continue; }
++            if k == 0 { tree.insert(p, Ent::Dir(u8_(take(8)?), 0)); continue; }
+             let mut v = [0u64; 5];
+             for x in &mut v { *x = u8_(take(8)?); }
+             if k == 2 { ids.push(v[2] as u32); }
+@@ -441,6 +473,12 @@ impl MemFs {
+         }
+         let mut segs = BTreeMap::new();
+         for _ in 0..u32::from_le_bytes(take(4)?.try_into().unwrap()) { let i = u32::from_le_bytes(take(4)?.try_into().unwrap()); segs.insert(i, u8_(take(8)?)); ids.push(i); }
++        // in a directory from before folders had a time, it is that of the newest file in them
++        let mut new: BTreeMap<String, i64> = BTreeMap::new();
++        if o.get() < d.len() { for e in tree.values_mut() { if let Ent::Dir(_, t) = e { *t = u8_(take(8)?) as i64; } } } else {
++            for (p, e) in &tree { if let Ent::File(f) = e { let t = f.borrow().mtime; let mut q = p.as_str(); while q != "/" { q = Self::parent(q); let n = new.entry(q.into()).or_default(); if *n >= t { break; } *n = t; } } }
++            for (p, e) in &mut tree { if let Ent::Dir(_, t) = e { *t = new.get(p).copied().unwrap_or(0); } }
++        }
+         self.tree = tree; self.next = next; self.segs = segs;
+         Some(ids)
+     }
+@@ -467,14 +505,15 @@ impl Fs for MemFs {
+     fn open(&mut self, path: &str, flags: i32, _m: u32) -> Result<u32, i32> {
+         let p = Self::norm(path);
+         let n = match self.tree.get(&p) {
+-            Some(Ent::Dir(_)) => return if flags & 3 != 0 { Err(EISDIR) } else { Err(EISDIR) },
++            Some(Ent::Dir(..)) => return if flags & 3 != 0 { Err(EISDIR) } else { Err(EISDIR) },
+             Some(Ent::File(f)) => { if flags & (O_CREAT | O_EXCL) == O_CREAT | O_EXCL { return Err(EEXIST); } f.clone() }
+             None => {
+                 if flags & O_CREAT == 0 { return Err(ENOENT); }
+-                if !matches!(self.tree.get(Self::parent(&p)), Some(Ent::Dir(_))) { return Err(ENOENT); }
++                if !matches!(self.tree.get(Self::parent(&p)), Some(Ent::Dir(..))) { return Err(ENOENT); }
+                 let i = self.ino();
+                 self.dirty = true;
+                 let f = Rc::new(RefCell::new(MNode { data: Data::Own(vec![]), mtime: self.clock, ino: i, pin: false, gone: false }));
++                self.stir(&p);
+                 self.tree.insert(p, Ent::File(f.clone()));
+                 f
+             }
+@@ -515,27 +554,29 @@ impl Fs for MemFs {
+     fn truncate(&mut self, h: u32, len: u64) -> Result<(), i32> { self.dirty = true; let n = self.h(h)?; self.near(&n); n.borrow_mut().resize(len as usize); Ok(()) }
+     fn list(&mut self, path: &str) -> Result<Vec<String>, i32> {
+         let p = Self::norm(path);
+-        match self.tree.get(&p) { Some(Ent::Dir(_)) => {} Some(_) => return Err(ENOTDIR), None => return Err(ENOENT) }
++        match self.tree.get(&p) { Some(Ent::Dir(..)) => {} Some(_) => return Err(ENOTDIR), None => return Err(ENOENT) }
+         let pre = if p == "/" { "/".to_string() } else { p + "/" };
+         Ok(self.tree.range(pre.clone()..).take_while(|(k, _)| k.starts_with(&pre)).filter(|(k, _)| k.len() > pre.len() && !k[pre.len()..].contains('/')).map(|(k, _)| k[pre.len()..].to_string()).collect())
+     }
+     fn mkdir(&mut self, path: &str) -> Result<(), i32> {
+         let p = Self::norm(path);
+         if self.tree.contains_key(&p) { return Err(EEXIST); }
+-        if !matches!(self.tree.get(Self::parent(&p)), Some(Ent::Dir(_))) { return Err(ENOENT); }
++        if !matches!(self.tree.get(Self::parent(&p)), Some(Ent::Dir(..))) { return Err(ENOENT); }
+         let i = self.ino();
+         self.dirty = true;
+-        self.tree.insert(p, Ent::Dir(i));
++        self.stir(&p);
++        self.tree.insert(p, Ent::Dir(i, self.clock));
+         Ok(())
+     }
+     fn remove(&mut self, path: &str, dir: Option<bool>) -> Result<(), i32> {
+         let p = Self::norm(path);
+         match self.tree.get(&p) {
+             None => return Err(ENOENT),
+-            Some(Ent::Dir(_)) => { if dir == Some(false) { return Err(EISDIR); } if !self.list(&p)?.is_empty() { return Err(ENOTEMPTY); } }
++            Some(Ent::Dir(..)) => { if dir == Some(false) { return Err(EISDIR); } if !self.list(&p)?.is_empty() { return Err(ENOTEMPTY); } }
+             Some(_) => if dir == Some(true) { return Err(ENOTDIR); },
+         }
+         self.dirty = true;
++        self.stir(&p);
+         if let Some(Ent::File(f)) = self.tree.remove(&p) { self.unlink(f); }
+         Ok(())
+     }
+@@ -543,7 +584,9 @@ impl Fs for MemFs {
+         let (a, b) = (Self::norm(a), Self::norm(b));
+         let e = self.tree.remove(&a).ok_or(ENOENT)?;
+         self.dirty = true;
+-        if let Ent::Dir(_) = e {
++        self.stir(&a);
++        self.stir(&b);
++        if let Ent::Dir(..) = e {
+             let pre = format!("{a}/");
+             let ks: Vec<String> = self.tree.range(pre.clone()..).take_while(|(k, _)| k.starts_with(&pre)).map(|(k, _)| k.clone()).collect();
+             for k in ks { let v = self.tree.remove(&k).unwrap(); self.tree.insert(format!("{b}/{}", &k[pre.len()..]), v); }
+@@ -571,7 +614,7 @@ impl Fs for MemFs {
+         Ok(unsafe { (n.bytes().as_ptr() as *mut u8).add(off as usize) })
+     }
+     fn unmap(&mut self, _p: *mut u8, _l: usize) {}
+-    fn set_mtime(&mut self, p: &str, ms: i64) -> Result<(), i32> { match self.tree.get(&Self::norm(p)) { Some(Ent::File(f)) => { f.borrow_mut().mtime = ms; self.dirty = true; Ok(()) } Some(_) => Ok(()), None => Err(ENOENT) } }
++    fn set_mtime(&mut self, p: &str, ms: i64) -> Result<(), i32> { match self.tree.get_mut(&Self::norm(p)) { Some(Ent::File(f)) => { f.borrow_mut().mtime = ms; self.dirty = true; Ok(()) } Some(Ent::Dir(_, t)) => { *t = ms; self.dirty = true; Ok(()) } None => Err(ENOENT) } }
+ }
+ 
+ /// Connections to a local socket that have not been accepted yet, each with the names of its ends (`Ends`).
+@@ -1313,6 +1356,83 @@ mod tests {
          assert!(f.list("/nothing").is_err());
      }
      use super::*;
++    /// A folder has the time at which something in it came or went last, also after it was stored; one from before that was written down has that of its newest file
++    #[test]
++    fn folders_have_a_time() {
++        struct Shelf(Vec<u8>);
++        impl Store for Shelf {
++            fn create(&mut self) -> Option<u32> { Some(1) }
++            fn read(&mut self, _: u32, off: u64, b: &mut [u8]) -> usize { b.copy_from_slice(&self.0[off as usize..][..b.len()]); b.len() }
++            fn write(&mut self, _: u32, _: u64, b: &[u8]) -> bool { self.0.extend_from_slice(b); true }
++            fn free(&mut self, _: u32) {}
++            fn map(&mut self, _: u32, _: usize) -> Option<*mut u8> { None }
++        }
++        let mut f = MemFs::new();
++        f.store = Some(Box::new(Shelf(vec![])));
++        let time = |f: &mut MemFs, p: &str| f.stat(p, true).unwrap().mtime;
++        f.clock = 10; f.mkdir("/a").unwrap(); f.mkdir("/a/b").unwrap();
++        f.clock = 20; let h = f.open("/a/b/x", 1 | O_CREAT, 0).unwrap(); f.write(h, 0, b"one").unwrap(); f.close(h);
++        assert_eq!((time(&mut f, "/a"), time(&mut f, "/a/b")), (10, 20));
++        f.clock = 30; f.rename("/a/b/x", "/a/y").unwrap();
++        assert_eq!((time(&mut f, "/a"), time(&mut f, "/a/b")), (30, 30));
++        f.clock = 40; f.remove("/a/b", Some(true)).unwrap();
++        assert_eq!(time(&mut f, "/a"), 40);
++        let z = f.checkpoint().unwrap();
++        let mut g = MemFs::new();
++        assert!(g.restore(&z).is_some());
++        assert_eq!((time(&mut g, "/a"), time(&mut g, "/a/y")), (40, 20));
++        let mut d = miniz_oxide::inflate::decompress_to_vec(&z).unwrap();
++        d.truncate(d.len() - 16);
++        assert!(g.restore(&miniz_oxide::deflate::compress_to_vec(&d, 4)).is_some());
++        assert_eq!((time(&mut g, "/a"), time(&mut g, "/")), (20, 20));
++    }
 +    /// Two devices with one store, one after the other
 +    #[test]
 +    fn files_change_hands() {
@@ -790,10 +1001,10 @@ index b37575a..d66e451 100644
      fn open(f: &mut Files) -> usize { (0..64).filter(|h| f.fs.fstat(*h).is_ok()).count() }
      /// Files that were sent with a message are closed when nobody takes them: because somebody just reads, or because the other side has gone.
 diff --git a/core/src/vm.rs b/core/src/vm.rs
-index 157f7eb..402ff63 100644
+index 157f7eb..37f1b33 100644
 --- a/core/src/vm.rs
 +++ b/core/src/vm.rs
-@@ -348,6 +348,21 @@ pub trait Host {
+@@ -348,6 +348,23 @@ pub trait Host {
      fn listening(&self) -> bool { false }
      /// 48 kHz stereo, just played.
      fn audio(&mut self, _pcm: &[i16]) {}
@@ -804,18 +1015,20 @@ index 157f7eb..402ff63 100644
 +    fn mic(&self) -> bool { false }
 +    /// Somebody records from now on, or nobody any more. What is heard comes through `Machine::heard`.
 +    fn listen(&mut self, _on: bool) {}
-+    /// Pictures of this size are to become H.264 (width, height, bits and pictures a second). False: the host cannot do that. One film at a time.
++    /// Pictures of this size are to become H.264 (width, height, bits and pictures a second). False: the host cannot do that. One film at a time. No size: could it?
 +    fn film(&mut self, _w: u32, _h: u32, _bits: u32, _fps: u32) -> bool { false }
-+    /// One more picture, four bytes a point, and its time in microseconds. False: it is left out, because the encoder is behind.
++    /// One more picture, four bytes a point, and its time in microseconds. A `stride` of 0 or 1: as cameras have it, the two colours one after the other or in turns. False: it is left out, because the encoder is behind.
 +    fn picture(&mut self, _px: &[u8], _stride: usize, _w: usize, _h: usize, _us: i64) -> bool { false }
 +    /// The next one that is finished, with start codes: 1, its time, and whether it needs no other. 0: none yet; -1: there will be none any more; -2: it went wrong
 +    fn coded(&mut self, _to: &mut Vec<u8>) -> (i32, i64, bool) { (-1, 0, false) }
 +    /// No more pictures come. `now`: and nobody wants those that are not finished
 +    fn cut(&mut self, _now: bool) {}
++    /// The next picture shall need no other.
++    fn whole(&mut self) {}
      /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
      fn web(&mut self, _cmd: &str) -> bool { false }
      /// The next thing it has said: the number of a page, and a message of the DevTools protocol.
-@@ -1109,6 +1124,8 @@ impl Vm {
+@@ -1109,6 +1126,8 @@ impl Vm {
                  if lead != 0 { pick = lead; if self.fr.then == 0 { self.fr.then = hint; } }
                  let other = pick;
                  if strict && !ahead { pick = self.first(loud, front, pick, now); }
@@ -931,7 +1144,7 @@ index 653699c..e654e11 100644
      fn rename(&mut self, a: &str, b: &str) -> Result<(), i32> { let (a, b) = (self.resolve(a), self.resolve(b)); if Self::ro(&a) || Self::ro(&b) { return Err(30); } self.mem.rename(&a, &b) }
      fn map(&mut self, h: u32, off: u64, len: usize, write: bool, shared: bool) -> Result<*mut u8, i32> {
 diff --git a/web/src/lib.rs b/web/src/lib.rs
-index a48d0f5..1862103 100644
+index a48d0f5..7c4b8a5 100644
 --- a/web/src/lib.rs
 +++ b/web/src/lib.rs
 @@ -2,7 +2,12 @@
@@ -959,7 +1172,7 @@ index a48d0f5..1862103 100644
 +    fn js_mic() -> i32;
 +    /// And a camera?
 +    fn js_cam() -> i32;
-+    /// The encoder for films (www/device.js): begin one, one more picture, how many bytes the next finished one has, take it (twice its time, and one more if it needs no other), and no more
++    /// The encoder for films (www/device.js): begin one, one more picture, how many bytes the next finished one has, take it (twice its time, and one more if it needs no other), and no more (0: finish, 1: at once, 2: go on, but with a picture that needs no other)
 +    fn js_film(w: u32, h: u32, bits: u32, fps: u32) -> i32;
 +    fn js_film_add(p: *const u8, n: usize, stride: usize, w: usize, h: usize, us: f64) -> i32;
 +    fn js_film_next() -> i32;
@@ -983,7 +1196,7 @@ index a48d0f5..1862103 100644
  /// Linear memory minus what was never touched: parts of mapped files that
  /// nobody has read, the card table of address space without a heap, and
  /// stacks and buffers as far as nobody has written to them.
-@@ -42,10 +67,47 @@ impl Host for H {
+@@ -42,10 +67,48 @@ impl Host for H {
      fn turned(&mut self, w: i32, h: i32) { event(&format!("turned {w} {h}")) }
      fn listening(&self) -> bool { unsafe { SOUND } }
      fn audio(&mut self, pcm: &[i16]) { unsafe { js_audio(pcm.as_ptr(), pcm.len()) } }
@@ -1001,6 +1214,7 @@ index a48d0f5..1862103 100644
 +        (1, t >> 1, t & 1 != 0)
 +    }
 +    fn cut(&mut self, now: bool) { unsafe { js_film_end(now as i32) } }
++    fn whole(&mut self) { unsafe { js_film_end(2) } }
      fn now(&self) -> u64 { (unsafe { js_now() } * 1e6) as u64 + 1_000_000_000 }
      fn wall_ms(&self) -> i64 { unsafe { js_wall() as i64 } }
      fn log(&mut self, p: i32, tag: &str, m: &str) { if p >= unsafe { LEVEL } { log(p, &format!("{tag}: {m}")); } }
@@ -1031,7 +1245,7 @@ index a48d0f5..1862103 100644
      fn rss_kb(&self) -> (u64, u64) { let u = used() >> 10; (u, u) }
  }
  static mut LEVEL: i32 = 4;
-@@ -55,6 +117,8 @@ static mut SOUND: bool = false;
+@@ -55,6 +118,8 @@ static mut SOUND: bool = false;
  pub extern "C" fn sound() { unsafe { SOUND = true } }
  static mut M: Option<Machine> = None;
  fn m() -> &'static mut Machine { #[allow(static_mut_refs)] unsafe { M.as_mut().unwrap() } }
@@ -1040,7 +1254,7 @@ index a48d0f5..1862103 100644
  fn event(s: &str) { unsafe { js_event(s.as_ptr(), s.len()) } }
  
  #[no_mangle]
-@@ -76,14 +140,26 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
+@@ -76,14 +141,26 @@ pub unsafe extern "C" fn boot(w: i32, h: i32, dpi: i32, level: i32, open: *mut u
          if let Some(d) = f.map_system(&format!("/system/framework/{n}")) { jars.push((if n == "tinydroid.dex" { "/system/framework/tinydroid.jar" } else { "/system/framework/framework.jar" }.to_string(), d)); }
      }
      let mut apps = apps.lines();
@@ -1069,7 +1283,7 @@ index a48d0f5..1862103 100644
      if let Err(e) = x.open(&open) { log(7, &e); return 3; }
      M = Some(x);
      0
-@@ -98,6 +174,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
+@@ -98,6 +175,9 @@ pub extern "C" fn step(ms: f64) -> f64 {
  }
  #[no_mangle]
  pub extern "C" fn touch(a: i32, x: f32, y: f32) { m().touch(a, x, y) }
@@ -1079,7 +1293,7 @@ index a48d0f5..1862103 100644
  #[no_mangle]
  pub extern "C" fn wheel(x: f32, y: f32, dx: f32, dy: f32, notch: i32) { m().wheel(x, y, dx, dy, notch != 0) }
  #[no_mangle]
-@@ -107,6 +186,88 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
+@@ -107,6 +187,91 @@ pub unsafe extern "C" fn text(p: *mut u8, n: usize) { let s = text_arg(p, n); m(
  /// What an input method is working on
  #[no_mangle]
  pub unsafe extern "C" fn compose(p: *mut u8, n: usize) { let s = text_arg(p, n); m().compose(&s) }
@@ -1104,6 +1318,9 @@ index a48d0f5..1862103 100644
 +/// Something else comes on the screen (`open <apk> <intent>`, `home`): the app is put away, and then says so by that event.
 +#[no_mangle]
 +pub unsafe extern "C" fn away(p: *mut u8, n: usize) { let s = text_arg(p, n); m().tell("Ltinydroid/Atm;", "away(Ljava/lang/String;)V", &s) }
++/// Is the app in the middle of something in a database that others use as well?
++#[no_mangle]
++pub extern "C" fn within() -> i32 { tinydroid_core::natives::sqlite::within() as i32 }
 +/// Another app has changed files: this one goes on with those that there are now. The APKs of the user as for `boot`
 +#[no_mangle]
 +pub unsafe extern "C" fn others(apps: *mut u8, an: usize) {
@@ -1168,7 +1385,7 @@ index a48d0f5..1862103 100644
  /// Write everything that would be lost to the store.
  #[no_mangle]
  pub extern "C" fn save() { m().vm.ext.files.fs.sync() }
-@@ -121,7 +282,17 @@ static mut STATS: [f64; 8] = [0.; 8];
+@@ -121,7 +286,17 @@ static mut STATS: [f64; 8] = [0.; 8];
  pub extern "C" fn stats() -> *const f64 {
      let (all, have) = tinydroid_core::mem::usage();
      unsafe { pages::scan(24 << 20); }
@@ -1188,7 +1405,7 @@ index a48d0f5..1862103 100644
 +#[no_mangle]
 +pub extern "C" fn arm_said(len: *mut usize) -> *const u8 { let s = tinydroid_core::a64::jit::wtest::said(); unsafe { *len = s.len(); } s.as_ptr() }
 diff --git a/web/www/device.js b/web/www/device.js
-index 3c12084..9d92986 100644
+index 3c12084..b039abd 100644
 --- a/web/www/device.js
 +++ b/web/www/device.js
 @@ -2,11 +2,19 @@
@@ -1297,7 +1514,7 @@ index 3c12084..9d92986 100644
    js_read: read,
    js_size: id => src[id] ? src[id].size : 0,
    js_store_new: () => { src[ids] = { size: 0, ext: [] }; return ids++; },
-@@ -115,12 +161,81 @@ const env = {
+@@ -115,12 +161,83 @@ const env = {
      s.size = Math.max(s.size, off + n);
      return n;
    },
@@ -1353,6 +1570,7 @@ index 3c12084..9d92986 100644
 +// ---- films ----
 +// An app makes one: the browser has an encoder for H.264, which works on its own and hands over pictures some time later. Whoever waits asks for them (tinydroid.Recorder).
 +function filming(w, h, bitrate, framerate) {
++  if (!w) return self.VideoEncoder ? 1 : 0;
 +  film?.end(1); film = null;
 +  if (!self.VideoEncoder) return 0;
 +  const f = { out: [], bad: false, over: false, key: -1e9 };
@@ -1364,13 +1582,14 @@ index 3c12084..9d92986 100644
 +  } catch (e) { post({ log: 'film: ' + e, prio: 6 }); return 0; }
 +  f.add = (px, stride, codedWidth, codedHeight, timestamp) => {
 +    if (f.bad || f.over || f.enc.state !== 'configured' || f.enc.encodeQueueSize > 3) return 0;
-+    const v = new VideoFrame(px, { format: 'RGBX', codedWidth, codedHeight, timestamp, layout: [{ offset: 0, stride }] }), keyFrame = timestamp - f.key >= 1e6;
++    const v = new VideoFrame(px, { format: ['I420', 'NV12'][stride] ?? 'RGBX', codedWidth, codedHeight, timestamp, ...(stride > 1 && { layout: [{ offset: 0, stride }] }) }), keyFrame = timestamp - f.key >= 1e6;
 +    if (keyFrame) f.key = timestamp;
 +    try { f.enc.encode(v, { keyFrame }); } finally { v.close(); }
 +    return 1;
 +  };
 +  f.next = () => f.out.length ? f.out[0].byteLength : f.bad ? -2 : f.over ? -1 : 0;
 +  f.end = now => {
++    if (now === 2) { f.key = -1e15; return; }
 +    if (now) { f.out.length = 0; f.over = true; if (f.enc.state !== 'closed') f.enc.close(); return; }
 +    // what it still has comes out first
 +    if (f.enc.state === 'configured') f.enc.flush().catch(() => { }).finally(() => { f.over = true; if (f.enc.state !== 'closed') f.enc.close(); }); else f.over = true;
@@ -1381,7 +1600,7 @@ index 3c12084..9d92986 100644
  // ---- running ----
  function save() { try { ex.save(); } catch (e) { post({ event: 'dead ' + e }); } saved = performance.now(); }
  function loop() {
-@@ -130,17 +245,97 @@ function loop() {
+@@ -130,17 +247,100 @@ function loop() {
    let d;
    try { d = ex.step(8); } catch (e) { stop(); post({ event: 'dead ' + (e.stack || e) }); return; }
    busy += performance.now() - t;
@@ -1406,12 +1625,14 @@ index 3c12084..9d92986 100644
 +const enter = a => { ({ who, ex, mem, gpu, net, web, film, hears, eye, moves, size, knows, notes, stays, loud } = a); };
 +const works = a => a.stays || performance.now() - a.loud < 1500;
 +const refresh = () => { if (knows !== edition) { ex.others(...put([...apks].map(a => a[0] + ' ' + a[1]).join('\n'))); knows = edition; } };
++// Whoever is in the middle of something in a database that others use as well comes to its end first: they know nothing of his locks. (Not for ever: he may wait for somebody.)
++function settle() { for (const t = performance.now(); ex.within() && performance.now() - t < 300;) if (ex.step(4) < 0) return; }
 +// Do something in the place of another app.
 +function within(path, f) {
 +  const a = aside.get(path), front = ex ? hold() : null, was = behind;
-+  if (front && running) save();
++  if (front && running) { settle(); save(); }
 +  enter(a); behind = path; refresh();
-+  try { return f(); } finally { ex.save(); Object.assign(a, hold()); behind = was; if (front) { enter(front); if (running) refresh(); } }
++  try { const r = f(); settle(); return r; } finally { ex.save(); Object.assign(a, hold()); behind = was; if (front) { enter(front); if (running) refresh(); } }
 +}
 +// A turn for those that go on behind the one in front, which has nothing to do for `idle` ms. Returns after how many ms the next one is due.
 +function others(idle) {
@@ -1445,6 +1666,7 @@ index 3c12084..9d92986 100644
 +function putAway() {
 +  const path = now_.split(' ')[0];
 +  if (!running || !path || !keep) return stop();
++  settle(); save();
 +  const a = { ...hold(), last: 0, due: 0 }; a.on = works(a);
 +  if (!a.on) { if (hears) post({ event: 'mic 0' }); if (moves) post({ event: 'sense 0' }); }
 +  if (eye) post({ event: 'cam 0' });
@@ -1482,7 +1704,7 @@ index 3c12084..9d92986 100644
  }, 1000);
  async function fetchPack(i, tell) {
    const s = src[i]; if (s) return s;
-@@ -152,10 +347,12 @@ async function fetchPack(i, tell) {
+@@ -152,10 +352,12 @@ async function fetchPack(i, tell) {
  }
  // languages, time zone and clock of the browser
  function here() { const o = Intl.DateTimeFormat(undefined, { hour: 'numeric' }).resolvedOptions(); return [navigator.languages.join(','), o.locale, o.timeZone, /h2[34]/.test(o.hourCycle) ? 24 : 12].join(' '); }
@@ -1498,7 +1720,7 @@ index 3c12084..9d92986 100644
    post({ starting: path });
    if (k && !src[k]) await fetchPack(k, true);
    // the start reads hundreds of small pieces: do that from memory, then let go of it
-@@ -163,14 +360,19 @@ async function start(what) {
+@@ -163,14 +365,19 @@ async function start(what) {
    s0.buf ||= new Uint8Array(await s0.blob.arrayBuffer());
    const i = await WebAssembly.instantiate(module, { env });
    if (now_ !== what) return;
@@ -1520,7 +1742,7 @@ index 3c12084..9d92986 100644
    running = true; saved = performance.now(); loop();
    setTimeout(() => { s0.buf = null; }, 4000);
  }
-@@ -188,23 +390,63 @@ const on = {
+@@ -188,23 +395,63 @@ const on = {
      await start(m.open || '');
      fetchPack(1);
    },

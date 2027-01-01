@@ -35,6 +35,14 @@ final class Recorder {
     static native byte[] coded(long[] how);
     /** No more pictures. `now`: nobody wants those that are not finished, either */
     static native void cut(boolean now);
+    /** Is there an encoder for pictures at all? */
+    static native boolean able();
+    /** A picture as cameras have it: brightness, then the two colours, one after the other or in turns (`half`) */
+    static native boolean planes(ByteBuffer b, boolean half, int w, int h, long us);
+    /** The next picture shall need no other. */
+    static native void whole();
+    /** So big are the pictures of this surface from now on. */
+    static native void size(Surface s, int w, int h);
 
     private final Object ref;
     private int from = -1, films = -1, format = 0, w = 640, h = 480, fps = 30, bits, rate, channels = 1, voice, turn; private int[] where;
@@ -108,10 +116,12 @@ final class Recorder {
         if (camera != null) CamOld.record(camera, own);
     }
     private void hear() {
-        short[] d = new short[1024 * channels]; long[] units = { 0 };
+        short[] d = new short[1024 * channels]; long[] units = { 0, -1 };
         while (!end) {
             int n = ear.read(d, 0, d.length);
             if (n <= 0) break;
+            // a microphone needs a moment before it says anything: the first sound belongs where it was heard, or the pictures would not fit to it
+            if (units[1] < 0) units[1] = Math.max(0, now() - n / channels * 1000000L / rate);
             synchronized (this) { if (still || full) continue; for (int i = 0; i < n; i++) loud = Math.max(loud, Math.abs((int) d[i])); }
             units(sound(coder, d, n), units);
         }
@@ -120,7 +130,7 @@ final class Recorder {
     private void units(byte[] b, long[] count) {
         for (int i = 0; i + 2 <= b.length;) {
             int n = (b[i] & 255) << 8 | b[i + 1] & 255; i += 2;
-            add(soundTrack, java.util.Arrays.copyOfRange(b, i, i + n), count[0]++ * 1024 * 1000000 / rate, true);
+            add(soundTrack, java.util.Arrays.copyOfRange(b, i, i + n), Math.max(0, count[1]) + count[0]++ * 1024 * 1000000 / rate, true);
             i += n;
         }
     }
@@ -134,17 +144,24 @@ final class Recorder {
             SystemClock.sleep(end ? 4 : 15);
         }
     }
-    /** The encoder puts what describes the film before every picture that needs no other. In a file it stands once, at the front. */
-    private void split(byte[] b, long us, boolean key) {
-        ByteArrayOutputStream about = new ByteArrayOutputStream(), rest = new ByteArrayOutputStream();
+    /** The encoder puts what describes the film, in two parts, before every picture that needs no other: those, and the picture, each with start codes. */
+    static byte[][] parts(byte[] b) {
+        ByteArrayOutputStream size = new ByteArrayOutputStream(), more = new ByteArrayOutputStream(), rest = new ByteArrayOutputStream();
         for (int i = 0, from = -1; i <= b.length; i++) {
             boolean code = i + 2 < b.length && b[i] == 0 && b[i + 1] == 0 && b[i + 2] == 1;
             if (!code && i < b.length) continue;
-            if (from >= 0) { int kind = b[from] & 31, n = i; while (n > from && b[n - 1] == 0) n--; ByteArrayOutputStream o = kind == 7 || kind == 8 ? about : kind == 9 ? null : rest; if (o != null) { o.write(new byte[] { 0, 0, 0, 1 }, 0, 4); o.write(b, from, n - from); } }
+            if (from >= 0) { int kind = b[from] & 31, n = i; while (n > from && b[n - 1] == 0) n--; ByteArrayOutputStream o = kind == 7 ? size : kind == 8 ? more : kind == 9 ? null : rest; if (o != null) { o.write(new byte[] { 0, 0, 0, 1 }, 0, 4); o.write(b, from, n - from); } }
             from = i + 3; i += 2;
         }
-        synchronized (this) { if (!known && about.size() > 0) { known = true; Muxer.nativeWriteSampleData(mux, filmTrack, ByteBuffer.wrap(about.toByteArray()), 0, about.size(), 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG); } }
-        if (rest.size() > 0) add(filmTrack, rest.toByteArray(), us, key);
+        return new byte[][] { size.toByteArray(), more.toByteArray(), rest.toByteArray() };
+    }
+    /** The two that describe it, as one */
+    static byte[] both(byte[][] p) { byte[] b = java.util.Arrays.copyOf(p[0], p[0].length + p[1].length); System.arraycopy(p[1], 0, b, p[0].length, p[1].length); return b; }
+    /** In a file that stands once, at the front. */
+    private void split(byte[] b, long us, boolean key) {
+        byte[][] p = parts(b);
+        synchronized (this) { if (!known && p[0].length > 0) { known = true; byte[] about = both(p); Muxer.nativeWriteSampleData(mux, filmTrack, ByteBuffer.wrap(about), 0, about.length, 0, MediaCodec.BUFFER_FLAG_CODEC_CONFIG); } }
+        if (p[2].length > 0) add(filmTrack, p[2], us, key);
     }
     private void add(int track, byte[] b, long us, boolean key) {
         int over = 0;

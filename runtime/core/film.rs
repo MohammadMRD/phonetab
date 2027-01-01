@@ -97,6 +97,15 @@ pub fn register(n: &mut Nats) {
         for (i, v) in [how as i64, us, key as i64].into_iter().enumerate() { unsafe { (vm.heap.ptr(a.r(0)).add(8) as *mut i64).add(i).write_unaligned(v); } }
         Ok(if how > 0 { vm.arr_bytes(&b) as u64 } else { 0 })
     });
+    n.n("able", |vm, _| Ok(vm.host.film(0, 0, 0, 0) as u64));
+    n.n("planes", |vm, a| {
+        let (w, h) = (a.u(2) as usize, a.u(3) as usize);
+        let (p, len) = (buf_ptr(vm, a.r(0)), vm.get_field(a.r(0), "capacity") as u32 as usize);
+        if p.is_null() || len < w * h * 3 / 2 { return Ok(0); }
+        Ok(vm.host.picture(unsafe { std::slice::from_raw_parts(p, w * h * 3 / 2) }, a.u(1) as usize, w, h, a.j(4)) as u64)
+    });
+    n.n("whole", |vm, _| { vm.host.whole(); Ok(0) });
+    n.n("size", |vm, a| { let h = vm.get_field(a.r(0), "mNativeObject") as usize; if h != 0 { let mut s = unsafe { &*(h as *const super::view::SurfRc) }.borrow_mut(); (s.w, s.h) = (a.u(1) as i32, a.u(2) as i32); } Ok(0) });
     n.n("cut", |vm, a| { vm.host.cut(a.u(0) != 0); Ok(0) });
 }
 
